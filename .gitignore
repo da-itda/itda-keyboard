@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+
+# Swift / Xcode build output and personal state
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# Release output
+dist/
+
+# Raw corpora (Wikipedia dumps, wordfreq, word lists); only generated LangPacks are committed
+data/raw/
+
+# Local credentials and signing material
+.env
+.env.*
+*.env
+.private/
+*.p12
+*.pfx
+*.p8
