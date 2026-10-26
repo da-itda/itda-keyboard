@@ -1,0 +1,62 @@
+/// An English word with a Korean particle typed straight after it while the wrong input
+/// source was on: `keyboard-itda가` typed in English mode is `keyboard-itdark`, and
+/// `API를` typed in Korean mode is `APIfmf` in the key buffer (`몌ㅑ를` on screen).
+/// Neither whole-word reading is right; only the tail is Korean. Spec 5.2.1.
+public struct JosaSplit: Equatable, Sendable {
+    /// The buffer text kept as English, including any `keyboard-` part before the last
+    /// separator.
+    public let head: String
+    public let josa: String
+
+    /// What the word should read once fixed.
+    public var replacement: String { head + josa }
+}
+
+public enum JosaSplitter {
+    /// Particles worth splitting off. Chosen by how rarely their keys end an English word:
+    /// 나 (sk), 요 (dy) and 야 (di) end too many English names (task, Cody, Audi) and are
+    /// left out. Whether a candidate is taken is the decision engine's call (M3), which
+    /// also rejects a word that is in the English dictionary as a whole (park, work).
+    public static let particles: [String] = [
+        "가", "이", "은", "는", "을", "를", "에", "에서", "에게", "의", "도",
+        "로", "으로", "와", "과", "만", "랑", "이랑", "하고", "한테", "께서",
+        "부터", "까지", "처럼", "보다", "에는", "에도", "로는", "으로는",
+        "이다", "이고", "라고", "이라고", "입니다", "이에요", "예요"
+    ]
+    private static let particleSet = Set(particles)
+    private static let longestParticleKeys = particles
+        .map { TwoSetKorean.decompose($0)!.count }
+        .max()!
+
+    /// Separators that may sit inside a word whose last piece can still be split.
+    private static let separators: Set<Character> = ["-", "_", "."]
+
+    /// Every way the end of `typed` (the key buffer as US-typed text) reads as a particle,
+    /// longest particle first. Empty when the word holds a digit, `@`, `/` or other
+    /// symbols, or when nothing would be left in front of the particle.
+    public static func candidates(typed: String) -> [JosaSplit] {
+        guard let lastPiece = splittablePiece(of: typed),
+              let keys = KeyStroke.keys(typed: lastPiece)
+        else { return [] }
+
+        var found: [JosaSplit] = []
+        // Leave at least one key of the piece in front of the particle.
+        for length in stride(from: min(longestParticleKeys, keys.count - 1), through: 1, by: -1) {
+            let tail = keys.suffix(length)
+            let reading = TwoSetKorean.compose(tail)
+            guard particleSet.contains(reading) else { continue }
+            found.append(JosaSplit(head: String(typed.dropLast(length)), josa: reading))
+        }
+        return found
+    }
+
+    /// The letters after the last separator, or nil when the word cannot be split.
+    private static func splittablePiece(of typed: String) -> Substring? {
+        guard typed.allSatisfy({ ($0.isASCII && $0.isLetter) || separators.contains($0) })
+        else { return nil }
+        let piece = typed
+            .split(omittingEmptySubsequences: false, whereSeparator: separators.contains)
+            .last!
+        return piece.isEmpty ? nil : piece
+    }
+}
