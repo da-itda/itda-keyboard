@@ -1,0 +1,84 @@
+import AppKit
+import SwiftUI
+
+@main
+enum Entry {
+    static func main() {
+        #if DEBUG
+        // `keyboard-itda --probe` from a terminal runs the replacement on TextEdit under the
+        // terminal's own permissions (Tools/probe). Debug builds only.
+        if CommandLine.arguments.contains("--probe") { return Probe.run() }
+        if CommandLine.arguments.contains("--probe-switch") { return SwitchProbe.run() }
+        if CommandLine.arguments.contains("--probe-inject") { return InjectProbe.run() }
+        #endif
+        KeyboardItdaApp.main()
+    }
+}
+
+struct KeyboardItdaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @ObservedObject private var model = AppModel.shared
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuContent(model: model)
+        } label: {
+            Image(systemName: model.isPaused ? "keyboard.badge.ellipsis" : "keyboard")
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.start() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.stop() }
+    }
+}
+
+private struct MenuContent: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Text(status)
+        Text("입력 소스: \(model.sourceName)")
+        if let record = model.lastRecord {
+            Text("마지막 변환: \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.totalMs))ms")
+            Text("화면 확인: 변환 전 \(record.screenCheck.rawValue) · 변환 후 \(record.resultCheck.rawValue)")
+        }
+        Text("변환: 오른쪽 ⌘를 한 번 눌렀다 떼기")
+
+        Divider()
+        if !model.accessibility {
+            Button("손쉬운 사용 권한 열기…") { Permissions.openAccessibilitySettings() }
+        }
+        if !model.inputMonitoring {
+            Button("입력 모니터링 권한 열기…") { Permissions.openInputMonitoringSettings() }
+        }
+        Toggle("일시정지 (⌃⌥⌘P)", isOn: Binding(get: { model.isPaused }, set: { _ in model.togglePause() }))
+        Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)
+        Picker("입력 소스 전환 방식", selection: $model.switchMethod) {
+            ForEach(SwitchMethod.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        Button("상태 초기화 (⌃⌥⌘R)") { model.resetAll() }
+        Button("변환 기록 폴더 열기") {
+            try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(ConversionLog.folder)
+        }
+
+        Divider()
+        Button("keyboard-itda 종료") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    private var status: String {
+        if !model.accessibility || !model.inputMonitoring || !model.tapRunning {
+            return "권한 필요: 손쉬운 사용 \(mark(model.accessibility)) · 입력 모니터링 \(mark(model.inputMonitoring))"
+        }
+        return model.isPaused ? "일시정지됨" : "동작 중"
+    }
+
+    private func mark(_ granted: Bool) -> String { granted ? "✓" : "✗" }
+}

@@ -1,0 +1,97 @@
+import KeyboardItdaEngine
+import Testing
+
+@Suite("Word buffer")
+struct WordBufferTests {
+    @Test func targetsTheWordBeingTyped() {
+        var buffer = WordBuffer()
+        "dkssud".forEach { buffer.type($0) }
+        #expect(buffer.target(now: 0, window: 3)! == ("dkssud", ""))
+    }
+
+    @Test func targetsTheEndedWordWithinTheWindow() {
+        var buffer = WordBuffer()
+        "dkssud".forEach { buffer.type($0) }
+        buffer.boundary(" ", at: 10)
+        #expect(buffer.target(now: 12, window: 3)! == ("dkssud", " "))
+        #expect(buffer.target(now: 13.5, window: 3) == nil)
+    }
+
+    @Test func secondBoundaryLeavesNothing() {
+        var buffer = WordBuffer()
+        "dkssud".forEach { buffer.type($0) }
+        buffer.boundary(" ", at: 0)
+        buffer.boundary(" ", at: 0)
+        #expect(buffer.target(now: 0, window: 3) == nil)
+    }
+
+    @Test func typingStartsANewWord() {
+        var buffer = WordBuffer()
+        "ab".forEach { buffer.type($0) }
+        buffer.boundary(" ", at: 0)
+        buffer.type("c")
+        #expect(buffer.target(now: 0, window: 3)! == ("c", ""))
+    }
+
+    @Test func backspaceRemovesOneKeyThenForgets() {
+        var buffer = WordBuffer()
+        "abc".forEach { buffer.type($0) }
+        buffer.backspace()
+        #expect(buffer.current == "ab")
+        buffer.boundary(" ", at: 0)
+        buffer.backspace()
+        #expect(buffer.target(now: 0, window: 3) == nil)
+    }
+}
+
+@Suite("Manual conversion")
+struct ManualConversionTests {
+    private func plan(_ word: String, _ screen: InputMode, trailing: String = "") -> ReplacementPlan? {
+        ManualConversion.plan(word: word, trailing: trailing, screen: screen)
+    }
+
+    @Test func englishScreenBecomesKorean() {
+        #expect(plan("dkssud", .english) == ReplacementPlan(
+            deleteCount: 6, expectedOnScreen: "dkssud", insert: "안녕", target: .korean))
+    }
+
+    @Test func koreanScreenBecomesEnglish() {
+        #expect(plan("figma", .korean, trailing: " ") == ReplacementPlan(
+            deleteCount: 3, expectedOnScreen: "랴흠 ", insert: "figma ", target: .english))
+    }
+
+    @Test func deletesCharactersNotKeys() {
+        // Spec 6.2: `hello` in Korean mode is five keys but four characters.
+        #expect(plan("hello", .korean)?.deleteCount == 4)
+    }
+
+    @Test func onlyTheParticleChangesAfterAnEnglishName() {
+        #expect(plan("keyboard-itdark", .english, trailing: " ") == ReplacementPlan(
+            deleteCount: 3, expectedOnScreen: "rk ", insert: "가 ", target: .korean))
+    }
+
+    @Test func englishNameTypedInKoreanModeKeepsItsParticle() {
+        #expect(plan("APIfmf", .korean) == ReplacementPlan(
+            deleteCount: 3, expectedOnScreen: "몌ㅑ를", insert: "API를", target: .korean))
+    }
+
+    @Test func wholeWordFlipsWhenItReadsAsKorean() {
+        // 안녕가 is all whole syllables, so the whole word is Korean.
+        #expect(plan("dkssudrk", .english)?.insert == "안녕가")
+    }
+
+    @Test func trailingFullStopIsKept() {
+        #expect(plan("dkssud.", .english, trailing: " ") == ReplacementPlan(
+            deleteCount: 8, expectedOnScreen: "dkssud. ", insert: "안녕. ", target: .korean))
+    }
+
+    @Test func onlyTheLastPieceFlips() {
+        #expect(plan("abc-dkssud", .english)?.insert == "안녕")
+    }
+
+    @Test(arguments: ["figma2", "me@site", "a/b", "", "--"])
+    func refusesWhatItMustNotTouch(word: String) {
+        #expect(plan(word, .english) == nil)
+        #expect(plan(word, .korean) == nil)
+    }
+}

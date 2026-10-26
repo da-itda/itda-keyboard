@@ -2,7 +2,7 @@
 
 한국어/영어처럼 문자 체계가 다른 두 언어를 오가며 타이핑할 때, 입력 소스 전환을 깜빡해 잘못 찍힌 단어를 올바른 언어로 바꾸고 입력 소스까지 전환하는 macOS 메뉴바 앱.
 
-- 상태: M1 엔진 기초 완료 (두벌식 오토마타·조사 분할 후보), M2 PoC 앱 착수 전
+- 상태: M2 PoC 앱(수동 변환) 사용자 테스트 중 — `docs/testing-m2.md`
 - 사양: `docs/keyboard-itda-spec.md`
 - 계획·진행 상황: `docs/PLAN.md`
 - 앱 호환 기록: `docs/compat-matrix.md`
@@ -13,9 +13,9 @@
 ```
 docs/        사양·계획·호환 매트릭스·개인정보
 Packages/    KeyboardItdaEngine (OS 의존성 없는 Swift Package)
-App/         SwiftUI 메뉴바 앱 — M2에서 생성
+App/         SwiftUI 메뉴바 앱
 LangPacks/   언어팩 생성물 — M3에서 생성
-Tools/       n-gram·위험 단어·eval 도구 — M3에서 생성
+Tools/       앱 빌드·시험 스크립트, (M3) n-gram·위험 단어·eval 도구
 ```
 
 ## 빌드·실행
@@ -27,4 +27,18 @@ cd Packages/KeyboardItdaEngine
 swift test
 ```
 
-앱은 M2에서 만든다.
+앱 빌드·설치 (Developer ID 서명, `~/Applications/keyboard-itda.app`):
+
+```
+python3 Tools/build_app.py --install --open
+```
+
+처음 실행 때 손쉬운 사용·입력 모니터링 권한을 허용한다. 사용법과 테스트 순서는 `docs/testing-m2.md`.
+
+개발용 자가 시험 (터미널에 손쉬운 사용 권한 필요, TextEdit에 실제로 키를 입력하므로 실행 중 키보드를 만지지 않는다):
+
+```
+Tools/probe.sh                 # 변환 시나리오
+Tools/probe.sh --probe-switch  # 입력 소스 전환 방식 비교
+Tools/probe.sh --probe-inject  # 텍스트 주입 키코드 비교
+```
