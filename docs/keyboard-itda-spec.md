@@ -4,7 +4,7 @@
 - 상태: 기획 완료, PoC 착수 전
 - 플랫폼: macOS 우선 → Windows 후속
 - 수익 모델: 무료 + 후원
-- 이름: keyboard-itda (키보드잇다). 상표·도메인 확인 전. (처음 가칭 KeyItda에서 2026-10-26 변경)
+- 이름: keyboard-itda (키보드잇다). 상표·도메인 확인 전.
 
 ---
 
@@ -413,7 +413,7 @@ Safari, Chrome, VS Code, Terminal, iTerm2, Slack, 카카오톡, Notion, Figma, P
 
 - **keyboard-itda (키보드잇다)** 로 정함 (2026-10-26). clipboard-itda·terminal-itda와 같은 "잇다" 시리즈 표기.
 - 식별자: 번들 ID `com.keyboarditda.mac` (clipboard-itda의 `com.clipboarditda.mac`과 같은 방식), 엔진 패키지 `KeyboardItdaEngine`.
-- 검토 후 제외: KeyItda(키잇다, 처음 가칭), TypeItda, Swapboard·LangSwap 등 영어 조합, `langkb-itda`·`kbswap-itda` (kb 의미 불명확).
+- 검토 후 제외: TypeItda, Swapboard·LangSwap 등 영어 조합, `langkb-itda`·`kbswap-itda` (kb 의미 불명확).
 - 확인 필요: Mac App Store·GitHub·npm 동일 이름, 도메인(`keyboarditda.com`/`.app`), KIPRIS·USPTO 9류·42류.
 - 무료+후원이면 상표 등록은 필수 아님. 충돌만 확인하고, 사용자 증가 시 한국 9류 등록 검토.
 
