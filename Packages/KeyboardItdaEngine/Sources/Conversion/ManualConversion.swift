@@ -32,21 +32,14 @@ public enum ManualConversion {
     ///   - trailing: what was typed after the word (a space), kept as it is.
     ///   - screen: the input mode the word was typed in, so what the screen shows.
     public static func plan(word: String, trailing: String, screen: InputMode) -> ReplacementPlan? {
-        // `안녕.` typed as `dkssud.`: the full stop is not part of the word.
-        var word = Substring(word)
-        var trailing = trailing
-        while let last = word.last, separators.contains(last) {
-            trailing = String(last) + trailing
-            word = word.dropLast()
-        }
-        guard word.allSatisfy({ ($0.isASCII && $0.isLetter) || separators.contains($0) }),
-              let piece = word.split(omittingEmptySubsequences: false,
-                                     whereSeparator: separators.contains).last,
-              let keys = KeyStroke.keys(typed: piece), !keys.isEmpty
+        guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing),
+              let keys = KeyStroke.keys(typed: piece)
         else { return nil }
 
         let korean = TwoSetKorean.compose(keys)
-        let split = korean.contains(where: isLoneJamo)
+        // A capital off the seven double-jamo keys was typed for English (DNAdml → DNA의).
+        let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
+        let split = korean.contains(where: isLoneJamo) || englishCapital
             ? JosaSplitter.candidates(typed: String(piece)).first
             : nil
 
@@ -78,7 +71,24 @@ public enum ManualConversion {
         }
     }
 
-    private static func isLoneJamo(_ character: Character) -> Bool {
+    /// The letters a conversion may change, and the trailing text with any separators the
+    /// word ended in (`dkssud.` is the word `dkssud` before a full stop). Nil when the
+    /// word holds anything but letters and `-`, `_`, `.`.
+    public static func convertiblePiece(of word: String, trailing: String) -> (piece: Substring, trailing: String)? {
+        var word = Substring(word)
+        var trailing = trailing
+        while let last = word.last, separators.contains(last) {
+            trailing = String(last) + trailing
+            word = word.dropLast()
+        }
+        guard word.allSatisfy({ ($0.isASCII && $0.isLetter) || separators.contains($0) }),
+              let piece = word.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).last,
+              !piece.isEmpty
+        else { return nil }
+        return (piece, trailing)
+    }
+
+    static func isLoneJamo(_ character: Character) -> Bool {
         guard let value = character.unicodeScalars.first?.value else { return false }
         return (0x3131...0x318E).contains(value)
     }

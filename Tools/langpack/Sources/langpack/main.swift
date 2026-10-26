@@ -1,0 +1,213 @@
+import Foundation
+import KeyboardItdaEngine
+
+// langpack build <raw> <out> [--holdout]   raw word counts → LangPacks files
+// langpack eval  <pack> <raw>              decision accuracy on held-out words (spec 9.3)
+//
+// --holdout leaves every tenth English word out of the pack, so eval can measure English
+// words the engine has never seen. The shipped pack is built without it.
+
+/// Wikipedia layout words that survive the markup stripping.
+let markupWords: Set<String> = ["분류", "섬네일", "파일", "그림"]
+
+func readCounts(_ url: URL) throws -> [(String, Double)] {
+    try String(contentsOf: url, encoding: .utf8).split(separator: "\n").compactMap { line in
+        guard let tab = line.firstIndex(of: "\t"), let count = Double(line[line.index(after: tab)...]) else { return nil }
+        return (String(line[..<tab]), count)
+    }
+}
+
+func write(_ rows: [(String, Double)], to url: URL) throws {
+    let text = rows.map { "\($0.0)\t\(Int($0.1.rounded()))" }.joined(separator: "\n") + "\n"
+    try text.write(to: url, atomically: true, encoding: .utf8)
+}
+
+func writeNgrams(_ counts: [String: Double], to url: URL) throws {
+    // Two decimals keep the damped weights; grams seen once in passing are dropped.
+    let text = counts.filter { $0.value >= 1 }.sorted { $0.key < $1.key }
+        .map { "\($0.key)\t\(String(format: "%.2f", $0.value))" }.joined(separator: "\n") + "\n"
+    try text.write(to: url, atomically: true, encoding: .utf8)
+}
+
+/// Frequent words would drown the key patterns of everything else; damp by log.
+func weight(_ count: Double) -> Double { 1 + log(count) }
+
+func isHeldOut(_ word: String) -> Bool {
+    word.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 10 == 0
+}
+
+func build(raw: URL, out: URL, holdout: Bool) throws {
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+    let korean = try readCounts(raw.appendingPathComponent("ko/eojeol_train.tsv"))
+        .filter { !markupWords.contains($0.0) && $0.1 >= 2 }
+    var koreanCounts: [String: Double] = [:]
+    var koreanGrams: [String: Double] = [:]
+    for (word, count) in korean {
+        guard let keys = TwoSetKorean.decompose(word) else { continue }
+        KeyModel.count(KeyModel.koreanKeys(keys.typedText), weight: weight(count), into: &koreanGrams)
+        koreanCounts[word] = count
+    }
+
+    // wordfreq's English list carries Korean typed in English mode (gk = 하, dms = 은).
+    // A word whose keys spell a common Korean word is dropped unless the system's English
+    // dictionary has it (aha spells 몸, tor 색, and both are English), or the English model
+    // would learn Korean key patterns. The dictionary is only read here, never shipped.
+    let dictionary = Set((try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8))?
+        .split(separator: "\n").map { $0.lowercased() } ?? [])
+    var dropped: [String] = []
+    var englishRows: [(String, Double)] = []
+    var englishGrams: [String: Double] = [:]
+    for (word, count) in try readCounts(raw.appendingPathComponent("en/words.tsv")) {
+        guard let keys = KeyStroke.keys(typed: word) else { continue }
+        let reading = TwoSetKorean.compose(keys)
+        if !dictionary.contains(word), (koreanCounts[reading] ?? 0) >= 50 {
+            dropped.append(word)
+            continue
+        }
+        if holdout && isHeldOut(word) { continue }
+        englishRows.append((word, count))
+        KeyModel.count(KeyModel.englishKeys(word), weight: weight(count), into: &englishGrams)
+    }
+
+    try writeNgrams(koreanGrams, to: out.appendingPathComponent("ko.ngram"))
+    try writeNgrams(englishGrams, to: out.appendingPathComponent("en.ngram"))
+    try write(korean.filter { $0.1 >= 3 }, to: out.appendingPathComponent("ko.words"))
+    try write(englishRows, to: out.appendingPathComponent("en.words"))
+    print("ko: \(korean.count) words, \(koreanGrams.count) grams; en: \(englishRows.count) words, \(englishGrams.count) grams")
+    print("dropped \(dropped.count) English entries that spell Korean, e.g. \(dropped.prefix(15).joined(separator: " "))")
+}
+
+func loadDecider(_ pack: URL) throws -> Decider {
+    func text(_ name: String) throws -> String {
+        try String(contentsOf: pack.appendingPathComponent(name), encoding: .utf8)
+    }
+    return Decider(korean: KeyModel(parsing: try text("ko.ngram")), english: KeyModel(parsing: try text("en.ngram")),
+                   koreanWords: Lexicon(parsing: try text("ko.words")), englishWords: Lexicon(parsing: try text("en.words")))
+}
+
+struct Tally {
+    var hit = 0.0, total = 0.0
+    var misses: [(String, Double, String)] = []
+    mutating func add(_ good: Bool, _ weight: Double, _ label: @autoclosure () -> String) {
+        total += weight
+        if good { hit += weight } else if misses.count < 4000 { misses.append((label(), weight, "")) }
+    }
+    var rate: Double { total == 0 ? 0 : hit / total * 100 }
+}
+
+func pct(_ value: Double) -> String { String(format: "%.2f%%", value) }
+
+/// With `oov` the pack was built with --holdout: English is judged on the held-out words
+/// only, each counted once (a held-out `of` would say nothing about real typing). Without
+/// it, every English word counts by how often it is used.
+nonisolated(unsafe) var oov = false
+
+func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (restoreKo: Double, falseKo: Double, restoreEn: Double, falseEn: Double, mixed: Double, mixedWrong: Double) {
+    // Korean: held-out articles, every word weighted by how often it occurs.
+    var restoreKo = Tally(), keepKo = Tally()
+    for (word, count) in try readCounts(raw.appendingPathComponent("ko/eojeol_eval.tsv")) where !markupWords.contains(word) {
+        guard let typed = TwoSetKorean.decompose(word)?.typedText else { continue }
+        // Typed in English mode by mistake: should come back as the word.
+        let wrong = decider.verdict(word: typed, trailing: " ", screen: .english, previousWasKorean: true)
+        restoreKo.add(wrong.plan?.insert == word + " ", count, "\(word)/\(typed) \(wrong.reason.rawValue) \(String(format: "%.2f", wrong.margin))")
+        // Typed in Korean mode: must be left alone.
+        let right = decider.verdict(word: typed, trailing: " ", screen: .korean, previousWasKorean: true)
+        keepKo.add(right.plan == nil, count, "\(word) → \(right.plan?.insert ?? "") \(right.reason.rawValue) \(String(format: "%.2f", right.margin))")
+    }
+
+    // English: held-out words when the pack was built with --holdout, else all of them.
+    var restoreEn = Tally(), keepEn = Tally()
+    let englishWordsToTest = try readCounts(raw.appendingPathComponent("en/words.tsv"))
+        .filter { !oov || isHeldOut($0.0) }.map { ($0.0, oov ? 1 : $0.1) }
+    for (word, count) in englishWordsToTest {
+        guard let keys = KeyStroke.keys(typed: word) else { continue }
+        let wrong = decider.verdict(word: word, trailing: " ", screen: .korean, previousWasKorean: false)
+        restoreEn.add(wrong.plan?.insert == word + " ", count, "\(word)/\(TwoSetKorean.compose(keys)) \(wrong.reason.rawValue) \(String(format: "%.2f", wrong.margin))")
+        let right = decider.verdict(word: word, trailing: " ", screen: .english, previousWasKorean: false)
+        keepEn.add(right.plan == nil, count, "\(word) → \(right.plan?.insert ?? "") \(right.reason.rawValue) \(String(format: "%.2f", right.margin))")
+    }
+
+    // English words inside Korean sentences: the particle rule is live there.
+    var keepEnInKorean = Tally()
+    for (word, count) in englishWordsToTest {
+        let right = decider.verdict(word: word, trailing: " ", screen: .english, previousWasKorean: true)
+        keepEnInKorean.add(right.plan == nil, count, "\(word) → \(right.plan?.insert ?? "") \(right.reason.rawValue)")
+    }
+
+    // English name + particle typed all in English mode (Python은 as Pythondms).
+    var mixed = Tally(), mixedWrong = 0.0
+    for (token, count) in try readCounts(raw.appendingPathComponent("ko/mixed_eval.tsv")) {
+        guard let start = token.firstIndex(where: { !$0.isASCII }) else { continue }
+        let particle = String(token[start...])
+        guard JosaSplitter.particles.contains(particle), let keys = TwoSetKorean.decompose(particle) else { continue }
+        let typed = String(token[..<start]) + keys.typedText
+        let verdict = decider.verdict(word: typed, trailing: " ", screen: .english, previousWasKorean: true)
+        let insert = verdict.plan.map { String(typed.dropLast($0.deleteCount - 1)) + $0.insert }
+        mixed.add(insert == token + " ", count, "\(token)/\(typed) → \(insert ?? "그대로") \(verdict.reason.rawValue) \(String(format: "%.2f", verdict.margin))")
+        if verdict.plan != nil && insert != token + " " { mixedWrong += count }
+    }
+
+    if verbose {
+        print("한국어를 영문 상태로 침 → 복원     \(pct(restoreKo.rate))  (어절 \(Int(restoreKo.total)))")
+        print("한국어를 한글 상태로 침 → 잘못 바꿈 \(pct(100 - keepKo.rate))")
+        print("영어를 한글 상태로 침 → 복원       \(pct(restoreEn.rate))  (\(oov ? "처음 보는 영어 단어 \(Int(restoreEn.total))개, 단어당 1" : "영어 단어 빈도 가중"))")
+        print("영어를 영문 상태로 침 → 잘못 바꿈   \(pct(100 - keepEn.rate))")
+        print("영어를 한국어 문장 속에서 영문 상태로 침 → 잘못 바꿈 \(pct(100 - keepEnInKorean.rate))")
+        print("영문+조사 → 복원 \(pct(mixed.rate)), 엉뚱하게 바꿈 \(pct(mixedWrong / max(mixed.total, 1) * 100))  (\(Int(mixed.total)))")
+        for (title, tally) in [("잘못 바꾼 영어 (상위)", keepEn), ("한국어 문장 속 잘못 바꾼 영어", keepEnInKorean), ("잘못 바꾼 한국어 (상위)", keepKo),
+                               ("못 고친 한국어 (상위)", restoreKo), ("못 고친 영어 (상위)", restoreEn),
+                               ("영문+조사 실패", mixed)] {
+            print("-- \(title)")
+            for miss in tally.misses.sorted(by: { $0.1 > $1.1 }).prefix(12) { print("   \(miss.0)  ×\(Int(miss.1))") }
+        }
+    }
+    return (restoreKo.rate, 100 - keepKo.rate, restoreEn.rate, max(100 - keepEn.rate, 100 - keepEnInKorean.rate), mixed.rate,
+            mixedWrong / max(mixed.total, 1) * 100)
+}
+
+let arguments = CommandLine.arguments
+switch arguments.dropFirst().first {
+case "build":
+    try build(raw: URL(fileURLWithPath: arguments[2]), out: URL(fileURLWithPath: arguments[3]),
+              holdout: arguments.contains("--holdout"))
+case "eval":
+    oov = arguments.contains("--oov")
+    let pack = URL(fileURLWithPath: arguments[2]), raw = URL(fileURLWithPath: arguments[3])
+    var decider = try loadDecider(pack)
+    if arguments.contains("--grid") {
+        print("withWord\twithoutWord\t한복원\t한오변환\t영복원\t영오변환\t조사복원")
+        for withWord in [0.0, 0.2, 0.4, 0.8] {
+            for withoutWord in [0.8, 1.2, 1.6, 2.0, 2.5] {
+                decider.thresholds.withWord = withWord
+                decider.thresholds.withoutWord = withoutWord
+                let r = try evaluate(pack: pack, raw: raw, decider: decider, verbose: false)
+                print("\(withWord)\t\(withoutWord)\t\(pct(r.restoreKo))\t\(pct(r.falseKo))\t\(pct(r.restoreEn))\t\(pct(r.falseEn))\t\(pct(r.mixed))")
+            }
+        }
+    } else {
+        _ = try evaluate(pack: pack, raw: raw, decider: decider, verbose: true)
+    }
+case "try":
+    // langpack try <pack> english|korean words…  — verdicts for a typed sentence, word by word
+    let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
+    let screen: InputMode = arguments[3] == "korean" ? .korean : .english
+    var previousKorean: Bool? = nil
+    var output: [String] = []
+    for raw in arguments.dropFirst(4) {
+        var word = raw
+        var trailing = " "
+        if let last = word.last, ",!?".contains(last) { trailing = String(last) + " "; word.removeLast() }
+        let verdict = decider.verdict(word: word, trailing: trailing, screen: screen, previousWasKorean: previousKorean)
+        let shown = verdict.plan.map { plan -> String in
+            let kept = String((word + trailing).dropLast(plan.deleteCount))
+            return kept + plan.insert
+        } ?? (screen == .english ? word + trailing : TwoSetKorean.compose(KeyStroke.keys(typed: word) ?? []) + trailing)
+        output.append(shown)
+        print("  \(word) → \(shown.trimmingCharacters(in: .whitespaces))  [\(verdict.reason.rawValue) \(String(format: "%.2f", verdict.margin))]")
+        previousKorean = verdict.plan.map { $0.target == .korean } ?? (screen == .korean)
+    }
+    print(output.joined())
+default:
+    print("usage: langpack build <raw> <out> [--holdout] | langpack eval <pack> <raw> [--grid]")
+}

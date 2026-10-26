@@ -1,0 +1,144 @@
+/// Decides, at a word boundary, whether the word just typed was meant in the other language
+/// (spec 5). "When in doubt, leave it" (spec 1.2): every rule below can only hold a
+/// conversion back except the scores, and the scores need a clear margin.
+public struct Decider: Sendable {
+    public struct Thresholds: Sendable {
+        /// Score margin (nats per key) that converts when the other reading is a known word.
+        public var withWord = 0.4
+        /// Margin that converts on the key pattern alone, for words no list has.
+        public var withoutWord = 1.6
+        /// Per-billion count above which a typed English word is left alone however Korean
+        /// its keys look. wordfreq lists Korean typed in English mode too (`gk`, `rk`).
+        public var commonEnglish = 2_000.0
+        /// Count (in the Korean list's own scale) above which a Korean word is left alone.
+        public var commonKorean = 3.0
+        /// Below this an English word is not trusted as a word at all.
+        public var knownEnglish = 20.0
+        /// Fewer keys than this convert only from the person's own list (spec 5.2), except
+        /// the next rule.
+        public var minimumKeys = 3
+        /// A two-key English word this common converts from broken Korean on screen (`of`
+        /// shows as ㅐㄹ). Chat jamo stay: ㅋㅋ (zz), ㅎㅎ (gg), ㅇㅇ (dd) are far rarer.
+        public var veryCommonEnglish = 200_000.0
+
+        public init() {}
+    }
+
+    public enum Reason: String, Sendable {
+        case learned = "학습"
+        case tooShort = "짧음"
+        case notALetterWord = "기호·숫자"
+        case commonWord = "흔한 단어"
+        case particle = "조사 분할"
+        case knownWord = "사전 단어"
+        case keyPattern = "키 패턴"
+        case unclear = "애매함"
+        case brokenWithoutParticle = "깨진 조합"
+        case englishCapital = "영어 대문자"
+    }
+
+    public struct Verdict: Sendable {
+        public let plan: ReplacementPlan?
+        public let reason: Reason
+        /// Korean score minus English score, nats per key.
+        public let margin: Double
+    }
+
+    public var korean: KeyModel
+    public var english: KeyModel
+    public var koreanWords: Lexicon
+    public var englishWords: Lexicon
+    /// Words the person fixed by hand, by their lowercased keys: the language they meant.
+    public var learned: [String: InputMode] = [:]
+    public var thresholds = Thresholds()
+
+    public init(korean: KeyModel, english: KeyModel, koreanWords: Lexicon, englishWords: Lexicon) {
+        self.korean = korean
+        self.english = english
+        self.koreanWords = koreanWords
+        self.englishWords = englishWords
+    }
+
+    /// - Parameters:
+    ///   - word: the key buffer as US-typed text; `trailing` is the boundary typed after it.
+    ///   - screen: the input mode the word was typed in.
+    ///   - previousWasKorean: the language of the word before, nil when unknown. A particle
+    ///     is split off only after Korean: `New York` is not `New Yo가`.
+    public func verdict(word: String, trailing: String, screen: InputMode,
+                        previousWasKorean: Bool? = nil) -> Verdict {
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+              let keys = KeyStroke.keys(typed: piece)
+        else { return Verdict(plan: nil, reason: .notALetterWord, margin: 0) }
+        let plan = { ManualConversion.plan(word: word, trailing: trailing, screen: screen) }
+        let englishForm = String(piece).lowercased()
+        let koreanForm = TwoSetKorean.compose(keys)
+        let margin = korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece))
+        func verdict(_ convert: Bool, _ reason: Reason) -> Verdict {
+            Verdict(plan: convert ? plan() : nil, reason: reason, margin: margin)
+        }
+
+        if let meant = learned[englishForm] { return verdict(meant != screen, .learned) }
+
+        let english = englishWords.count(englishForm)
+        let koreanCount = koreanWords.count(koreanForm)
+        let broken = koreanForm.contains(where: ManualConversion.isLoneJamo)
+
+        if keys.count < thresholds.minimumKeys {
+            let obvious = screen == .korean && broken && english >= thresholds.veryCommonEnglish
+            return verdict(obvious, obvious ? .knownWord : .tooShort)
+        }
+
+        // Shift matters to two-set Korean on seven keys only, so a capital anywhere else
+        // was typed for English: DNAdml is DNA의, not 움의.
+        let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
+
+        // An English name with a Korean particle typed straight after it (spec 5.2.1).
+        // The plan splits off the longest particle, so that is the one judged.
+        // A head that only looks English needs Korean before it; a known one does not.
+        if broken || englishCapital, english < thresholds.commonEnglish, previousWasKorean != false,
+           let split = JosaSplitter.candidates(typed: String(piece)).first {
+            let evidence = englishEvidence(split.head)
+            if evidence == .known || (evidence == .pattern && previousWasKorean == true) {
+                return verdict(true, .particle)
+            }
+        }
+
+        switch screen {
+        case .english:
+            // The screen shows English; is it Korean typed in the wrong mode?
+            if broken { return verdict(false, .brokenWithoutParticle) }
+            if englishCapital { return verdict(false, .englishCapital) }
+            if english >= thresholds.commonEnglish { return verdict(false, .commonWord) }
+            if koreanCount >= thresholds.commonKorean, margin > thresholds.withWord,
+               english < thresholds.knownEnglish {
+                return verdict(true, .knownWord)
+            }
+            if margin > thresholds.withoutWord, english < thresholds.knownEnglish {
+                return verdict(true, .keyPattern)
+            }
+            return verdict(false, .unclear)
+        case .korean:
+            // The screen shows Korean; is it English typed in the wrong mode?
+            if koreanCount >= thresholds.commonKorean { return verdict(false, .commonWord) }
+            if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord {
+                return verdict(true, .knownWord)
+            }
+            if margin < -thresholds.withoutWord { return verdict(true, .keyPattern) }
+            return verdict(false, .unclear)
+        }
+    }
+
+    private enum Evidence { case none, pattern, known }
+
+    /// How sure it is that the part before a particle is English: learned, listed or an
+    /// acronym (known), or only keys that look English (pattern).
+    private func englishEvidence(_ head: String) -> Evidence {
+        let form = head.lowercased()
+        if learned[form] == .english || englishWords.count(form) >= thresholds.knownEnglish { return .known }
+        // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
+        if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return .known }
+        guard head.count >= 2 else { return .none }
+        let margin = english.score(KeyModel.englishKeys(head)) - korean.score(KeyModel.koreanKeys(head))
+        return margin > thresholds.withWord ? .pattern : .none
+    }
+}

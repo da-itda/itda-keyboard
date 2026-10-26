@@ -11,8 +11,8 @@ xcuserdata/
 # Release output
 dist/
 
-# Raw corpora (Wikipedia dumps, wordfreq, word lists); only generated LangPacks are committed
-data/raw/
+# Raw corpora, the wordfreq venv and evaluation packs; only LangPacks/ is committed
+data/
 
 # Local credentials and signing material
 .env
