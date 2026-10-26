@@ -1,0 +1,75 @@
+import Foundation
+import KeyboardItdaEngine
+
+/// Loads LangPacks/ko-en into a Decider. About 10 MB of text, so it is read off the main
+/// thread at launch; automatic conversion waits until it is in.
+enum LanguagePack {
+    static func load() throws -> Decider {
+        let folder = try location()
+        func read(_ name: String) throws -> String {
+            try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+        }
+        return Decider(korean: KeyModel(parsing: try read("ko.ngram")),
+                       english: KeyModel(parsing: try read("en.ngram")),
+                       koreanWords: Lexicon(parsing: try read("ko.words")),
+                       englishWords: Lexicon(parsing: try read("en.words")))
+    }
+
+    /// Inside the app bundle; a debug build run from the source tree reads the repository's.
+    private static func location() throws -> URL {
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("LangPacks/ko-en"),
+           FileManager.default.fileExists(atPath: bundled.appendingPathComponent("ko.words").path) {
+            return bundled
+        }
+        #if DEBUG
+        // App/Sources/Decision/LanguagePack.swift → repository root.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return root.appendingPathComponent("LangPacks/ko-en")
+        #else
+        throw CocoaError(.fileNoSuchFile)
+        #endif
+    }
+}
+
+/// Words the person fixed with the switch, and the language they meant (spec 1.2, 8.3).
+/// Kept in ~/Library/Application Support/keyboard-itda/learned.json, shown and clearable from
+/// the menu (spec 13); nothing else typed is ever written.
+struct LearnedWords {
+    private(set) var entries: [String: InputMode] = [:]
+
+    static let file = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/keyboard-itda/learned.json")
+
+    static func load() -> LearnedWords {
+        var words = LearnedWords()
+        guard let data = try? Data(contentsOf: file),
+              let stored = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return words }
+        for (keys, language) in stored {
+            words.entries[keys] = language == "korean" ? .korean : .english
+        }
+        return words
+    }
+
+    mutating func learn(_ keys: String, meant: InputMode) {
+        entries[keys] = meant
+        save()
+    }
+
+    mutating func clear() {
+        entries.removeAll()
+        save()
+    }
+
+    private func save() {
+        let stored = entries.mapValues { $0 == .korean ? "korean" : "english" }
+        do {
+            try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(stored).write(to: Self.file, options: .atomic)
+        } catch {
+            // Losing a lesson must never stop typing.
+        }
+    }
+}

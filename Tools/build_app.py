@@ -20,7 +20,7 @@ EXECUTABLE = "keyboard-itda"
 # off it, so it never changes with the display name or the version.
 BUNDLE_ID = "com.keyboarditda.mac"
 VERSION = "0.1.0"
-BUILD = "4"
+BUILD = "6"
 
 
 def developer_id_identity():
@@ -50,6 +50,8 @@ def build(identity):
     binaries = APP / "Contents/MacOS"
     binaries.mkdir(parents=True)
     shutil.copy2(PACKAGE / ".build/release" / EXECUTABLE, binaries / EXECUTABLE)
+    # The decision engine's data (CC BY-SA 4.0, see its SOURCES.md, which ships with it).
+    shutil.copytree(ROOT / "LangPacks/ko-en", APP / "Contents/Resources/LangPacks/ko-en")
     info = {
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleName": "keyboard-itda",

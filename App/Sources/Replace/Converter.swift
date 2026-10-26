@@ -22,43 +22,58 @@ enum SwitchMethod: String, CaseIterable {
     }
 }
 
-/// Runs one manual conversion: read the screen, commit, delete, type, switch (spec 6.2).
+/// Runs one replacement: check the screen, commit, delete, type, switch (spec 6.2).
 ///
-/// The input mode the word was typed in comes from the screen when the app answers through
-/// Accessibility, else from TIS. Text is always typed while the app is in English mode:
-/// a Korean screen is switched to English first, which also commits the syllable being
-/// composed, so Backspace removes whole characters (spec 4.3 risk 2).
+/// The caller offers a plan per input mode the word may have been typed in. The screen
+/// (Accessibility) picks the one it shows, or TIS when the app does not answer. Text is
+/// always typed while the app is in English mode: a Korean screen is switched to English
+/// first, which also commits the syllable being composed, so Backspace removes whole
+/// characters (spec 4.3 risk 2).
 @MainActor
 final class Converter {
+    enum Kind: String {
+        case automatic = "자동"
+        case manual = "스위치"
+        case undo = "되돌리기"
+    }
+
     private let inputSources: InputSources
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "replace")
     var checkScreen = true
     var switchMethod: SwitchMethod = .focusedApp
-
-    /// A word ended by a space stays convertible this long. Spec 7 uses one second for Tab;
-    /// a hotkey reached for after reading the word needs longer.
-    let window: TimeInterval = 3
 
     /// How long the app gets to settle into English (and commit) before Backspace reaches it.
     /// Tunable with `defaults write com.keyboarditda.mac commitWaitMs -float 20`.
     private var commitWaitMs: Double {
         UserDefaults.standard.object(forKey: "commitWaitMs") as? Double ?? 20
     }
+    /// A boundary key is still on its way to the app when the word ends; the screen is read
+    /// again after these waits (ms) before it counts as not matching.
+    private let screenRetries: [Double] = [0, 10, 20, 40]
 
     init(inputSources: InputSources) {
         self.inputSources = inputSources
     }
 
-    func convert(buffer: WordBuffer, triggeredAt: TimeInterval, done: @escaping (ConversionRecord) -> Void) {
+    /// - Parameters:
+    ///   - plans: what to do for each input mode the word may have been typed in.
+    ///   - replaced: called once the screen has been changed and the source switched, or
+    ///     the attempt given up; the caller lets held keys go here.
+    ///   - done: the record, and the mode and plan that were carried out (nil if none).
+    func convert(kind: Kind, plans: [(InputMode, ReplacementPlan)], triggeredAt: TimeInterval,
+                 replaced: @escaping () -> Void,
+                 done: @escaping (ConversionRecord, (InputMode, ReplacementPlan)?) -> Void) {
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
-        func finish(_ result: ConversionRecord.Result, plan: ReplacementPlan? = nil, screen: InputMode? = nil,
+        func finish(_ result: ConversionRecord.Result, chosen: (InputMode, ReplacementPlan)? = nil,
                     check: ScreenText.Check = .skipped, commitWaited: Double = 0, replaceMs: Double = 0,
                     landed: ScreenText.Check = .skipped) {
+            if chosen == nil || result != .done { replaced() }
             let record = ConversionRecord(
+                kind: kind.rawValue,
                 app: app,
-                direction: screen.flatMap { from in plan.map { "\(Self.name(from))→\(Self.name($0.target))" } } ?? "-",
-                deleteCount: plan?.deleteCount ?? 0,
-                insertCount: plan?.insert.count ?? 0,
+                direction: chosen.map { "\(Self.name($0.0))→\(Self.name($0.1.target))" } ?? "-",
+                deleteCount: chosen?.1.deleteCount ?? 0,
+                insertCount: chosen?.1.insert.count ?? 0,
                 screenCheck: check,
                 resultCheck: landed,
                 switchMethod: switchMethod.rawValue,
@@ -67,67 +82,68 @@ final class Converter {
                 result: result
             )
             ConversionLog.append(record)
-            log.info("conversion \(result.rawValue, privacy: .public) in \(replaceMs, privacy: .public) ms")
-            done(record)
+            log.info("\(kind.rawValue, privacy: .public) \(result.rawValue, privacy: .public) in \(replaceMs, privacy: .public) ms")
+            done(record, result == .done ? chosen : nil)
         }
 
-        guard let target = buffer.target(now: triggeredAt, window: window) else { return finish(.nothingToConvert) }
-        let plans: [(InputMode, ReplacementPlan)] = [InputMode.english, .korean].compactMap { mode in
-            ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
-        }
         guard !plans.isEmpty else { return finish(.nothingToConvert) }
+        let untrusted = ScreenText.frontmostIsTerminal
 
         // Which reading is on screen tells the mode the word was typed in. A composing
         // syllable counts as on screen.
-        let untrusted = ScreenText.frontmostIsTerminal
-        let longest = plans.map(\.1.expectedOnScreen.utf16.count).max()!
-        let before = checkScreen && !untrusted ? ScreenText.textBeforeCaret(length: longest) : nil
-        let screen: InputMode
-        let plan: ReplacementPlan
-        let check: ScreenText.Check
-        if let before {
-            guard let match = plans.first(where: { Self.shows(before, $0.1.expectedOnScreen, typedIn: $0.0) }) else {
+        func judge(attempt: Int) {
+            let longest = plans.map(\.1.expectedOnScreen.utf16.count).max()!
+            if checkScreen, !untrusted, let before = ScreenText.textBeforeCaret(length: longest) {
+                if let match = plans.first(where: { Self.shows(before, $0.1.expectedOnScreen, typedIn: $0.0) }) {
+                    return carryOut(match, check: .matched)
+                }
+                if attempt + 1 < screenRetries.count {
+                    let wait = screenRetries[attempt + 1] - screenRetries[attempt]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { judge(attempt: attempt + 1) }
+                    return
+                }
                 return finish(.screenMismatch, check: .mismatched)
             }
-            (screen, plan) = match
-            check = .matched
-        } else {
             // No Accessibility answer: TIS, which stays right as long as only TSM switches.
             guard let mode = inputSources.currentMode else { return finish(.unsupportedSource) }
             guard let match = plans.first(where: { $0.0 == mode }) else { return finish(.nothingToConvert) }
-            (screen, plan) = match
-            check = !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported
+            carryOut(match, check: !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported)
         }
 
-        let replace = { [self] (commitWaited: Double) in
-            EventPoster.backspaces(plan.deleteCount)
-            EventPoster.text(plan.insert)
-            // The app is in English now, whichever mode the word was typed in.
-            if plan.target == .korean { switchSource(to: .korean, from: .english) }
-            let replaceMs = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
+        func carryOut(_ chosen: (InputMode, ReplacementPlan), check: ScreenText.Check) {
+            let (screen, plan) = chosen
+            let replace = { [self] (commitWaited: Double) in
+                EventPoster.backspaces(plan.deleteCount)
+                EventPoster.text(plan.insert)
+                // The app is in English now, whichever mode the word was typed in.
+                if plan.target == .korean { switchSource(to: .korean, from: .english) }
+                let replaceMs = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
+                replaced()
 
-            // Read back what landed, for the log only; the person sees it anyway.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                let landed: ScreenText.Check
-                if untrusted {
-                    landed = .untrusted
-                } else if let after = ScreenText.textBeforeCaret(length: plan.insert.utf16.count) {
-                    landed = after == plan.insert ? .matched : .mismatched
-                } else {
-                    landed = .unsupported
+                // Read back what landed, for the log only; the person sees it anyway.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    let landed: ScreenText.Check
+                    if untrusted {
+                        landed = .untrusted
+                    } else if let after = ScreenText.textBeforeCaret(length: plan.insert.utf16.count) {
+                        landed = Self.shows(after, plan.insert, typedIn: .english) ? .matched : .mismatched
+                    } else {
+                        landed = .unsupported
+                    }
+                    finish(.done, chosen: chosen, check: check, commitWaited: commitWaited,
+                           replaceMs: replaceMs, landed: landed)
                 }
-                finish(.done, plan: plan, screen: screen, check: check, commitWaited: commitWaited,
-                       replaceMs: replaceMs, landed: landed)
+            }
+            if screen == .korean {
+                switchSource(to: .english, from: .korean)
+                let wait = commitWaitMs
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
+            } else {
+                replace(0)
             }
         }
 
-        if screen == .korean {
-            switchSource(to: .english, from: .korean)
-            let wait = commitWaitMs
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
-        } else {
-            replace(0)
-        }
+        judge(attempt: 0)
     }
 
     private func switchSource(to mode: InputMode, from current: InputMode) {

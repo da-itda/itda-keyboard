@@ -88,6 +88,19 @@ public enum ManualConversion {
         return (piece, trailing)
     }
 
+    /// What a fix by hand teaches (spec 1.2, "fixed once, never again"): the word's keys and
+    /// the language the person meant. After a particle split it is the English part, so
+    /// `ghostty에서` teaches `ghostty` and every later particle after it splits too.
+    public static func lesson(word: String, trailing: String, plan: ReplacementPlan) -> (keys: String, meant: InputMode)? {
+        guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing) else { return nil }
+        let inserted = String(plan.insert.dropLast(trailing.count))
+        if let split = JosaSplitter.candidates(typed: String(piece)).first,
+           inserted == split.josa || inserted == split.head + split.josa {
+            return (split.head.lowercased(), .english)
+        }
+        return (piece.lowercased(), plan.target)
+    }
+
     static func isLoneJamo(_ character: Character) -> Bool {
         guard let value = character.unicodeScalars.first?.value else { return false }
         return (0x3131...0x318E).contains(value)

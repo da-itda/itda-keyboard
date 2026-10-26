@@ -18,6 +18,10 @@ enum Probe {
         /// Typed after the conversion: shows whether the first key lands in the new language.
         let thenType: String
         let expectedAfter: String
+        /// Via the app: press the switch after typing. Automatic cases leave it to the app.
+        var pressSwitch = true
+        /// Only where nothing autocorrects (TextEdit turned rkskek into risked).
+        var terminalOnly = false
     }
 
     private static let cases = [
@@ -37,6 +41,30 @@ enum Probe {
              expectedSource: .english, thenType: "", expectedAfter: "hello"),
         Case(name: "화면 불일치면 취소", startIn: .english, typed: "dkssud", buffer: "abcdef", expected: "dkssud",
              expectedSource: .english, thenType: "", expectedAfter: "dkssud")
+    ]
+
+    /// `--auto` (with `--via-app`): the app converts at the space by itself; the switch is
+    /// pressed only to fix a word it left alone, or to undo one it changed.
+    private static let automaticCases = [
+        Case(name: "자동 영→한", startIn: .english, typed: "dkssud ", expected: "안녕 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 하", pressSwitch: false),
+        Case(name: "자동 한→영", startIn: .korean, typed: "hello ", expected: "hello ",
+             expectedSource: .english, thenType: "x", expectedAfter: "hello x", pressSwitch: false),
+        Case(name: "정상 영어는 그대로", startIn: .english, typed: "the quick ", expected: "the quick ",
+             expectedSource: .english, thenType: "x", expectedAfter: "the quick x", pressSwitch: false),
+        Case(name: "정상 한국어는 그대로", startIn: .korean, typed: "dkssud ", expected: "안녕 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 하", pressSwitch: false),
+        Case(name: "빠른 연속 입력", startIn: .english, typed: "gksrmf tkdeofh ", expected: "한글 상대로 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "한글 상대로 하", pressSwitch: false),
+        Case(name: "문장", startIn: .english, typed: "apsbqk zlqhem dkdlzhsdml ", expected: "메뉴바 키보드 아이콘의 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "메뉴바 키보드 아이콘의 ", pressSwitch: false),
+        Case(name: "놓친 단어는 스위치", startIn: .english, typed: "ghosttydptj ", expected: "ghostty에서 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "ghostty에서 "),
+        Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
+             expectedSource: .english, thenType: "", expectedAfter: "rkskek ", terminalOnly: true),
+        Case(name: "되돌린 단어는 학습됨", startIn: .english, typed: "rkskek ", expected: "rkskek ",
+             expectedSource: .english, thenType: "rkskek ", expectedAfter: "rkskek rkskek ", pressSwitch: false,
+             terminalOnly: true)
     ]
 
     struct Stop: Error { let reason: String }
@@ -99,7 +127,11 @@ enum Probe {
         print("case\tresult\tscreen\tsource\tafter\tscreen_check\ttotal_ms")
         do {
             // A terminal has no screen check, so a wrong buffer is not caught there.
-            for testCase in cases where !((inTerminal || viaApp) && testCase.buffer != nil) {
+            let automatic = CommandLine.arguments.contains("--auto")
+            let chosen = automatic ? automaticCases : cases
+            // Through the app, a word ended by a space is the automatic list's business.
+            for testCase in chosen where !((inTerminal || viaApp) && testCase.buffer != nil)
+                && !(viaApp && !automatic && testCase.typed.hasSuffix(" ")) && !(testCase.terminalOnly && !inTerminal) {
                 let line = try await run(testCase, sources: sources, converter: converter)
                 if !line.passed { failures += 1 }
                 print(line.text)
@@ -131,8 +163,10 @@ enum Probe {
         let record: ConversionRecord?
         if viaApp {
             // A wrong buffer cannot be handed to the app; those cases are skipped below.
-            try tapRightCommand()
-            try await pause(150)
+            if testCase.pressSwitch {
+                try tapRightCommand()
+                try await pause(150)
+            }
             record = nil
         } else {
             var buffer = WordBuffer()
@@ -143,9 +177,15 @@ enum Probe {
                     buffer.type(character)
                 }
             }
+            let now = ProcessInfo.processInfo.systemUptime
+            let plans: [(InputMode, ReplacementPlan)] = buffer.target(now: now, window: 3).map { target in
+                [InputMode.english, .korean].compactMap { mode in
+                    ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
+                }
+            } ?? []
             record = await withCheckedContinuation { continuation in
-                converter.convert(buffer: buffer, triggeredAt: ProcessInfo.processInfo.systemUptime) {
-                    continuation.resume(returning: $0)
+                converter.convert(kind: .manual, plans: plans, triggeredAt: now, replaced: {}) { record, _ in
+                    continuation.resume(returning: record)
                 }
             }
         }

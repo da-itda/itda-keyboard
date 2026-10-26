@@ -35,8 +35,26 @@ else
   open -a $app "$target"
 fi
 sleep 3
+# Going through the installed app teaches it words (the switch learns); keep the person's
+# own list and put it back afterwards, restarting the app so it reads it again.
+learned="$HOME/Library/Application Support/keyboard-itda/learned.json"
+via_app=$([[ ${@[(Ie)--via-app]} -gt 0 ]] && echo yes || echo no)
+if [[ $via_app == yes ]]; then
+  if [[ -f "$learned" ]]; then cp "$learned" "$scratch/learned.backup"; else rm -f "$scratch/learned.backup"; fi
+fi
+# Calling the converter directly races the installed app's own automatic conversion, so
+# that app is quit for the run and started again afterwards.
+app_was_running=$(pgrep -x keyboard-itda >/dev/null && echo yes || echo no)
+if [[ $via_app == no && $app_was_running == yes ]]; then pkill -x keyboard-itda || true; sleep 0.5; fi
 rc=0
 "$root/App/.build/debug/keyboard-itda" "${@:---probe}" || rc=$?
+if [[ $via_app == no && $app_was_running == yes ]]; then open "$HOME/Applications/keyboard-itda.app"; fi
+if [[ $via_app == yes ]]; then
+  pkill -x keyboard-itda || true
+  sleep 0.5
+  if [[ -f "$scratch/learned.backup" ]]; then cp "$scratch/learned.backup" "$learned"; else rm -f "$learned"; fi
+  open "$HOME/Applications/keyboard-itda.app"
+fi
 # End the probe's own shell (its pid was recorded before exec), nothing else.
 if [[ $app == Terminal && -f "$scratch/shell.pid" ]]; then
   kill -HUP "$(cat "$scratch/shell.pid")" 2>/dev/null || true

@@ -46,10 +46,11 @@ private struct MenuContent: View {
         Text(status)
         Text("입력 소스: \(model.sourceName)")
         if let record = model.lastRecord {
-            Text("마지막 변환: \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.replaceMs))ms")
+            Text("마지막: \(record.kind) \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.replaceMs))ms")
             Text("화면 확인: 변환 전 \(record.screenCheck.rawValue) · 변환 후 \(record.resultCheck.rawValue)")
         }
-        Text("변환: 오른쪽 ⌘를 한 번 눌렀다 떼기")
+        Text(model.packLoaded ? "자동 변환: 단어를 치고 띄어쓰면 판정" : "언어 데이터 불러오는 중…")
+        Text("스위치: 오른쪽 ⌘ — 놓친 단어 고치기·직전 자동 변환 되돌리기 (학습함)")
 
         Divider()
         if model.needsRelaunch {
@@ -61,12 +62,15 @@ private struct MenuContent: View {
         if !model.inputMonitoring {
             Button("입력 모니터링 권한 열기…") { Permissions.openInputMonitoringSettings() }
         }
+        Toggle("자동 변환", isOn: $model.automatic)
         Toggle("일시정지 (⌃⌥⌘P)", isOn: Binding(get: { model.isPaused }, set: { _ in model.togglePause() }))
         Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)
         Picker("입력 소스 전환 방식", selection: $model.switchMethod) {
             ForEach(SwitchMethod.allCases, id: \.self) { Text($0.label).tag($0) }
         }
         Button("상태 초기화 (⌃⌥⌘R)") { model.resetAll() }
+        Button("학습한 단어 \(model.learnedCount)개 지우기") { model.forgetLearnedWords() }
+            .disabled(model.learnedCount == 0)
         Button("변환 기록 폴더 열기") {
             try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
             NSWorkspace.shared.open(ConversionLog.folder)

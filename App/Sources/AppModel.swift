@@ -2,8 +2,13 @@ import AppKit
 import KeyboardItdaEngine
 import os
 
-/// Wires the tap, the converter and the input sources together, and holds what the menu
-/// shows.
+/// Wires the tap, the decision engine, the converter and the input sources together, and
+/// holds what the menu shows.
+///
+/// Automatic conversion is the product: at each word boundary the Decider judges the word
+/// and wrong-language words are replaced. The switch (right ⌘) is for what it misses: it
+/// flips the word just typed and learns it, or, right after an automatic conversion, undoes
+/// it and learns that too (spec 1.2, 7).
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -15,6 +20,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var sourceName = "-"
     @Published private(set) var lastRecord: ConversionRecord?
+    @Published private(set) var packLoaded = false
+    @Published private(set) var learnedCount = 0
+    @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
+    }
     @Published var checkScreen = true {
         didSet { converter.checkScreen = checkScreen }
     }
@@ -30,6 +40,18 @@ final class AppModel: ObservableObject {
     private let monitor = KeyMonitor()
     private lazy var converter = Converter(inputSources: inputSources)
     private var permissionTimer: Timer?
+    private var decider: Decider?
+    private var learned = LearnedWords.load()
+    /// The language of the last word, for the particle rule; nil after a change of app.
+    private var previousWasKorean: Bool?
+    /// The last automatic conversion, undone by the switch while nothing else was typed.
+    private var lastAutomatic: (word: String, trailing: String, screen: InputMode, plan: ReplacementPlan,
+                                typedCount: Int, at: TimeInterval)?
+    /// The converter's own input source switches must not reset the buffer.
+    private var ignoreSourceChangesUntil: TimeInterval = 0
+    /// A word ended by a space stays convertible by the switch this long. Spec 7 uses one
+    /// second for Tab; a key reached for after reading the word needs longer.
+    private let switchWindow: TimeInterval = 3
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "app")
 
     private init() {}
@@ -37,15 +59,22 @@ final class AppModel: ObservableObject {
     func start() {
         converter.switchMethod = switchMethod
         monitor.screenMode = { [inputSources] in inputSources.currentMode }
-        monitor.onConvert = { [weak self] triggeredAt in self?.convert(triggeredAt: triggeredAt) }
+        monitor.onConvert = { [weak self] triggeredAt in self?.switchPressed(at: triggeredAt) }
+        monitor.onWordEnded = { [weak self] word, trailing in self?.wordEnded(word, trailing) ?? false }
+        monitor.onContextLost = { [weak self] in self?.previousWasKorean = nil }
         monitor.onReset = { [weak self] in self?.resetAll() }
         monitor.onTogglePause = { [weak self] in self?.togglePause() }
         inputSources.onChange = { [weak self] in self?.refreshSource() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.monitor.resetBuffer() }
+            MainActor.assumeIsolated {
+                self?.monitor.resetBuffer()
+                self?.previousWasKorean = nil
+            }
         }
+        learnedCount = learned.entries.count
+        loadLanguagePack()
         refreshSource()
         refreshPermissions()
         if !accessibility || !inputMonitoring { Permissions.request() }
@@ -71,12 +100,114 @@ final class AppModel: ObservableObject {
         log.info("reset")
     }
 
-    private func convert(triggeredAt: TimeInterval) {
-        converter.convert(buffer: monitor.buffer, triggeredAt: triggeredAt) { [weak self] record in
-            self?.lastRecord = record
+    private func loadLanguagePack() {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let started = ProcessInfo.processInfo.systemUptime
+                let decider = try LanguagePack.load()
+                let seconds = ProcessInfo.processInfo.systemUptime - started
+                await MainActor.run {
+                    AppModel.shared.decider = decider
+                    AppModel.shared.packLoaded = true
+                    AppModel.shared.log.notice("language pack loaded in \(seconds, format: .fixed(precision: 2)) s")
+                }
+            } catch {
+                await MainActor.run { AppModel.shared.log.error("language pack missing: \(error)") }
+            }
+        }
+    }
+
+    // MARK: Automatic conversion
+
+    /// Called from the tap as a space or punctuation goes through. True means a replacement
+    /// starts and the keys that follow are held until it is done.
+    private func wordEnded(_ word: String, _ trailing: String) -> Bool {
+        guard automatic, !isPaused, var decider, let screen = inputSources.currentMode else {
+            previousWasKorean = inputSources.currentMode.map { $0 == .korean }
+            return false
+        }
+        decider.learned = learned.entries
+        let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
+                                      previousWasKorean: previousWasKorean)
+        previousWasKorean = (verdict.plan?.target ?? screen) == .korean
+        guard let plan = verdict.plan else { return false }
+
+        let typedCount = monitor.typedCount
+        let started = ProcessInfo.processInfo.systemUptime
+        ignoreSourceChangesUntil = started + 0.6
+        // After the boundary has reached the app: the plan deletes it and types it again.
+        DispatchQueue.main.async { [self] in
+            converter.convert(kind: .automatic, plans: [(screen, plan)], triggeredAt: started,
+                              replaced: { [weak self] in
+                                  self?.monitor.resetBuffer()
+                                  self?.monitor.releaseHeld()
+                              },
+                              done: { [weak self] record, carried in
+                                  guard let self else { return }
+                                  self.lastRecord = record
+                                  if let (screen, plan) = carried {
+                                      self.lastAutomatic = (word, trailing, screen, plan, typedCount, started)
+                                  }
+                              })
+        }
+        return true
+    }
+
+    // MARK: The switch
+
+    private func switchPressed(at time: TimeInterval) {
+        ignoreSourceChangesUntil = time + 0.6
+        // Right after an automatic conversion, with nothing typed since: undo it, and
+        // never convert that word again.
+        if let last = lastAutomatic, monitor.typedCount == last.typedCount, time - last.at <= switchWindow {
+            lastAutomatic = nil
+            let undo = ReplacementPlan(deleteCount: last.plan.insert.count, expectedOnScreen: last.plan.insert,
+                                       insert: last.plan.expectedOnScreen, target: last.screen)
+            converter.convert(kind: .undo, plans: [(last.plan.target, undo)], triggeredAt: time,
+                              replaced: {}, done: { [weak self] record, carried in
+                                  guard let self else { return }
+                                  self.lastRecord = record
+                                  guard carried != nil,
+                                        let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing)
+                                  else { return }
+                                  self.remember(piece.lowercased(), meant: last.screen)
+                              })
+            monitor.resetBuffer()
+            return
+        }
+        lastAutomatic = nil
+        guard let target = monitor.buffer.target(now: time, window: switchWindow) else {
+            converter.convert(kind: .manual, plans: [], triggeredAt: time, replaced: {}) { [weak self] record, _ in
+                self?.lastRecord = record
+            }
+            return
+        }
+        let plans: [(InputMode, ReplacementPlan)] = [InputMode.english, .korean].compactMap { mode in
+            ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
+        }
+        converter.convert(kind: .manual, plans: plans, triggeredAt: time, replaced: {}) { [weak self] record, carried in
+            guard let self else { return }
+            self.lastRecord = record
+            // Fixed by hand once, done automatically from now on.
+            if let (_, plan) = carried,
+               let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: plan) {
+                self.remember(lesson.keys, meant: lesson.meant)
+                self.previousWasKorean = plan.target == .korean
+            }
         }
         // Whatever happened, the next word starts fresh.
         monitor.resetBuffer()
+    }
+
+    private func remember(_ keys: String, meant: InputMode) {
+        learned.learn(keys, meant: meant)
+        learnedCount = learned.entries.count
+        log.info("learned a word (\(self.learnedCount) in all)")
+    }
+
+    func forgetLearnedWords() {
+        learned.clear()
+        learnedCount = 0
     }
 
     /// The tap cannot be created until Accessibility is granted, and the person grants it
@@ -126,7 +257,9 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshSource() {
-        monitor.resetBuffer()
+        // A switch by the person mid-word leaves keys of two languages in the buffer; the
+        // converter's own switches do not.
+        if ProcessInfo.processInfo.systemUptime > ignoreSourceChangesUntil { monitor.resetBuffer() }
         switch inputSources.currentMode {
         case .korean: sourceName = "한국어 두벌식"
         case .english: sourceName = "영어 (\(InputSources.currentID()?.split(separator: ".").last ?? "?"))"

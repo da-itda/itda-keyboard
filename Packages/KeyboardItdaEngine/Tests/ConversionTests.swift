@@ -94,4 +94,19 @@ struct ManualConversionTests {
         #expect(plan(word, .english) == nil)
         #expect(plan(word, .korean) == nil)
     }
+
+    @Test func fixingAWordTeachesItsKeys() {
+        let flip = plan("figma", .korean, trailing: " ")!
+        #expect(ManualConversion.lesson(word: "figma", trailing: " ", plan: flip)! == ("figma", .english))
+        let korean = plan("dkssud", .english)!
+        #expect(ManualConversion.lesson(word: "dkssud", trailing: "", plan: korean)! == ("dkssud", .korean))
+    }
+
+    @Test func fixingAParticleTeachesTheName() {
+        let split = plan("ghosttydptj", .english, trailing: " ")!
+        #expect(split.insert == "에서 ")
+        #expect(ManualConversion.lesson(word: "ghosttydptj", trailing: " ", plan: split)! == ("ghostty", .english))
+        let korean = plan("APIfmf", .korean)!
+        #expect(ManualConversion.lesson(word: "APIfmf", trailing: "", plan: korean)! == ("api", .english))
+    }
 }

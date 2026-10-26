@@ -2,7 +2,7 @@
 
 한국어/영어처럼 문자 체계가 다른 두 언어를 오가며 타이핑할 때, 입력 소스 전환을 깜빡해 잘못 찍힌 단어를 올바른 언어로 바꾸고 입력 소스까지 전환하는 macOS 메뉴바 앱.
 
-- 상태: M2 PoC 앱(수동 변환) 사용자 테스트 중 — `docs/testing-m2.md`
+- 상태: M3 자동 변환 + 스위치(학습) 사용자 테스트 중 — `docs/testing.md`
 - 사양: `docs/keyboard-itda-spec.md`
 - 계획·진행 상황: `docs/PLAN.md`
 - 앱 호환 기록: `docs/compat-matrix.md`
@@ -14,7 +14,7 @@
 docs/        사양·계획·호환 매트릭스·개인정보
 Packages/    KeyboardItdaEngine (OS 의존성 없는 Swift Package)
 App/         SwiftUI 메뉴바 앱
-LangPacks/   언어팩 생성물 — M3에서 생성
+LangPacks/   언어 데이터 (ko-en, CC BY-SA 4.0, 출처 SOURCES.md)
 Tools/       앱 빌드·시험 스크립트, (M3) n-gram·위험 단어·eval 도구
 ```
 
@@ -33,7 +33,7 @@ swift test
 python3 Tools/build_app.py --install --open
 ```
 
-처음 실행 때 손쉬운 사용·입력 모니터링 권한을 허용한다. 사용법과 테스트 순서는 `docs/testing-m2.md`.
+처음 실행 때 손쉬운 사용·입력 모니터링 권한을 허용한다. 사용법과 테스트 순서는 `docs/testing.md`.
 
 개발용 자가 시험 (터미널에 손쉬운 사용 권한 필요, TextEdit에 실제로 키를 입력하므로 실행 중 키보드를 만지지 않는다):
 
@@ -42,8 +42,11 @@ Tools/probe.sh                               # TextEdit, 변환 함수 직접
 Tools/probe.sh --probe --via-app             # TextEdit, 설치된 앱 + 오른쪽 ⌘
 Tools/probe.sh --probe --via-app --terminal  # Terminal.app (zsh -f, Return 안 누름)
 Tools/probe.sh --probe --via-app --ghostty   # 별도 Ghostty 인스턴스
+Tools/probe.sh --probe --via-app --auto      # 자동 변환 (--terminal, --ghostty와 함께)
 Tools/probe.sh --probe-switch                # 입력 소스 전환 방식 비교
 Tools/probe.sh --probe-inject                # 텍스트 주입 키코드 비교
 ```
+
+언어 데이터 평가: `swift run -c release --package-path Tools/langpack langpack eval LangPacks/ko-en data/raw` (원본 데이터 만들기는 `LangPacks/ko-en/SOURCES.md`).
 
 터미널 시험은 창 제목이 `keyboard-itda-probe`인 창에 포커스가 있을 때만 키를 보낸다.
