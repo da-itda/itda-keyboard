@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var accessibility = false
     @Published private(set) var inputMonitoring = false
     @Published private(set) var tapRunning = false
+    @Published private(set) var needsRelaunch = false
     @Published private(set) var isPaused = false
     @Published private(set) var sourceName = "-"
     @Published private(set) var lastRecord: ConversionRecord?
@@ -85,17 +86,37 @@ final class AppModel: ObservableObject {
             tapRunning = true
             return
         }
+        refreshPermissions()
+        log.notice("event tap unavailable (accessibility \(self.accessibility), input monitoring \(self.inputMonitoring))")
+        var attempts = 0
         permissionTimer?.invalidate()
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { return timer.invalidate() }
                 self.refreshPermissions()
+                attempts += 1
                 if self.monitor.start() {
                     self.tapRunning = true
+                    self.needsRelaunch = false
+                    self.log.notice("event tap started after \(attempts) retries")
                     timer.invalidate()
+                } else if attempts == 5, self.accessibility, self.inputMonitoring {
+                    // Granted, yet still refused: macOS sometimes applies a fresh grant only
+                    // to the next launch of the app.
+                    self.needsRelaunch = true
+                    self.log.notice("event tap still refused with both permissions granted")
                 }
             }
         }
+    }
+
+    /// Opens a new copy of the app, then quits this one.
+    func relaunch() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        let bundle = Bundle.main.bundleURL
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+        NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
     }
 
     func refreshPermissions() {

@@ -51,6 +51,9 @@ private struct MenuContent: View {
         Text("변환: 오른쪽 ⌘를 한 번 눌렀다 떼기")
 
         Divider()
+        if model.needsRelaunch {
+            Button("권한이 반영되지 않았습니다 — keyboard-itda 다시 시작") { model.relaunch() }
+        }
         if !model.accessibility {
             Button("손쉬운 사용 권한 열기…") { Permissions.openAccessibilitySettings() }
         }
