@@ -1,10 +1,10 @@
-# KeyItda (가칭) — 다국어 입력 자동 전환 앱 기획서
+# keyboard-itda (키보드잇다) — 다국어 입력 자동 전환 앱 기획서
 
 - 작성일: 2026-10-26
 - 상태: 기획 완료, PoC 착수 전
 - 플랫폼: macOS 우선 → Windows 후속
 - 수익 모델: 무료 + 후원
-- 이름: KeyItda(키잇다) 가칭. 상표·도메인 확인 전.
+- 이름: keyboard-itda (키보드잇다). 상표·도메인 확인 전. (처음 가칭 KeyItda에서 2026-10-26 변경)
 
 ---
 
@@ -14,7 +14,7 @@
 
 ### 1.1 기존 도구와의 차별점
 
-| 항목 | 기존 도구 (HANGULO, Punto Switcher 등) | KeyItda |
+| 항목 | 기존 도구 (HANGULO, Punto Switcher 등) | keyboard-itda |
 |---|---|---|
 | 언어 | 한영 또는 러영 고정 | 사용자가 2개 언어 선택, 언어팩으로 확장 |
 | 고유명사 (figma, notion 등) | 자동 변환 안 됨, 수동 변환도 불편 | 설치된 앱 이름 학습 + Tab 즉시 변환 + 자동 학습 |
@@ -102,9 +102,9 @@ macOS는 모든 언어가 **입력 소스 교체** 방식이다. 한국어(2벌�
 ### 4.4 프로젝트 구조
 
 ```
-KeyItda/
+keyboard-itda/
 ├─ Packages/
-│  └─ KeyItdaEngine/          # OS 의존성 없는 Swift Package
+│  └─ KeyboardItdaEngine/          # OS 의존성 없는 Swift Package
 │     ├─ Sources/
 │     │  ├─ Automata/         # 두벌식 오토마타, (향후) 태국어 등
 │     │  ├─ Decision/         # n-gram, 사전, 점수 계산
@@ -124,7 +124,7 @@ KeyItda/
 │  ├─ build-risklist/         # 영어 사전 → 한글 변환 → 위험 단어 목록
 │  └─ eval/                   # 역변환 테스트, 정확도·오판율 리포트
 └─ docs/
-   ├─ keyitda-spec.md         # 이 문서
+   ├─ keyboard-itda-spec.md         # 이 문서
    ├─ compat-matrix.md        # 앱 호환 체크리스트
    └─ privacy.md
 ```
@@ -411,10 +411,10 @@ Safari, Chrome, VS Code, Terminal, iTerm2, Slack, 카카오톡, Notion, Figma, P
 
 ### 14.1 이름
 
-- 가칭 **KeyItda (키잇다)**. 터미널잇다·Prayitda와 같은 "잇다" 시리즈.
-- 대안: TypeItda (타입잇다).
-- `langkb-itda`는 제외 (kb 의미 불명확, 하이픈, 긴 발음).
-- 확인 필요: Mac App Store·GitHub·npm 동일 이름, 도메인(`keyitda.com`/`.app`), KIPRIS·USPTO 9류·42류.
+- **keyboard-itda (키보드잇다)** 로 정함 (2026-10-26). clipboard-itda·terminal-itda와 같은 "잇다" 시리즈 표기.
+- 식별자: 번들 ID `com.keyboarditda.mac` (clipboard-itda의 `com.clipboarditda.mac`과 같은 방식), 엔진 패키지 `KeyboardItdaEngine`.
+- 검토 후 제외: KeyItda(키잇다, 처음 가칭), TypeItda, Swapboard·LangSwap 등 영어 조합, `langkb-itda`·`kbswap-itda` (kb 의미 불명확).
+- 확인 필요: Mac App Store·GitHub·npm 동일 이름, 도메인(`keyboarditda.com`/`.app`), KIPRIS·USPTO 9류·42류.
 - 무료+후원이면 상표 등록은 필수 아님. 충돌만 확인하고, 사용자 증가 시 한국 9류 등록 검토.
 
 ### 14.2 수익 모델
@@ -427,7 +427,7 @@ Safari, Chrome, VS Code, Terminal, iTerm2, Slack, 카카오톡, Notion, Figma, P
 ### 14.3 오픈소스
 
 - 키 입력을 다루는 앱은 "코드를 볼 수 있다"가 가장 강한 신뢰 장치. **엔진 패키지 공개는 적극 검토.**
-- 절충안: 엔진(`KeyItdaEngine`)·언어팩 도구는 공개, 앱은 비공개.
+- 절충안: 엔진(`KeyboardItdaEngine`)·언어팩 도구는 공개, 앱은 비공개.
 
 ---
 
