@@ -77,7 +77,8 @@ final class Converter {
         let replace = { [self] (commitWaited: Double) in
             // Which reading is on screen tells the mode the word was typed in.
             let longest = plans.map(\.1.expectedOnScreen.utf16.count).max()!
-            let before = checkScreen ? ScreenText.textBeforeCaret(length: longest) : nil
+            let untrusted = ScreenText.frontmostIsTerminal
+            let before = checkScreen && !untrusted ? ScreenText.textBeforeCaret(length: longest) : nil
             let chosen: (InputMode, ReplacementPlan)
             let check: ScreenText.Check
             if let before {
@@ -91,7 +92,7 @@ final class Converter {
                 guard let mode = inputSources.currentMode else { return finish(.unsupportedSource) }
                 guard let match = plans.first(where: { $0.0 == mode }) else { return finish(.nothingToConvert) }
                 chosen = match
-                check = checkScreen ? .unsupported : .skipped
+                check = !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported
             }
             let (screen, plan) = chosen
 
@@ -103,7 +104,9 @@ final class Converter {
             // Read back what landed, for the log only; the person sees it anyway.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 let landed: ScreenText.Check
-                if let after = ScreenText.textBeforeCaret(length: plan.insert.utf16.count) {
+                if untrusted {
+                    landed = .untrusted
+                } else if let after = ScreenText.textBeforeCaret(length: plan.insert.utf16.count) {
                     landed = after == plan.insert ? .matched : .mismatched
                 } else {
                     landed = .unsupported
