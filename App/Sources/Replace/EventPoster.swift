@@ -7,9 +7,10 @@ enum EventPoster {
     private static let maximumChunk = 20
 
     /// The key code text events ride on. Key code 0 is `a`, and the Korean IME takes it as ㅁ
-    /// instead of the text (probe, macOS 27). 0x34 is on no current keyboard; both input
-    /// methods pass it through and commit any syllable being composed first. F20 also
-    /// passed but is a key people bind.
+    /// instead of the text (probe, macOS 27). 0x34 is on no current keyboard and both input
+    /// methods pass its text through; F20 also did but is a key people bind. An event with
+    /// no text must never be sent on it: 0x34 was the old PowerBook keypad Enter, and
+    /// TextEdit types a newline for it.
     private static let textKeyCode: CGKeyCode = 0x34
 
     static func backspaces(_ count: Int) {
@@ -21,18 +22,12 @@ enum EventPoster {
         }
     }
 
-    /// Ends the syllable the Korean IME is composing without typing anything, so the
-    /// Backspaces that follow remove whole characters, not single jamo (spec 4.3 risk 2).
-    static func commitComposition() {
-        text("", allowEmpty: true)
-    }
-
     /// Whole chunks, not one event per character, so the text lands in one go (spec 6.2).
-    static func text(_ text: String, allowEmpty: Bool = false) {
+    static func text(_ text: String) {
         let source = CGEventSource(stateID: .privateState)
         var chunk: [UniChar] = []
-        func flush(force: Bool = false) {
-            guard !chunk.isEmpty || force else { return }
+        func flush() {
+            guard !chunk.isEmpty else { return }
             for keyDown in [true, false] {
                 let event = CGEvent(keyboardEventSource: source, virtualKey: textKeyCode, keyDown: keyDown)
                 event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
@@ -45,7 +40,7 @@ enum EventPoster {
             if chunk.count + units.count > maximumChunk { flush() }
             chunk += units
         }
-        flush(force: allowEmpty && text.isEmpty)
+        flush()
     }
 
     /// Presses the system's "Select the previous input source" shortcut (⌃Space unless the

@@ -41,7 +41,49 @@ enum Probe {
 
     struct Stop: Error { let reason: String }
 
+    /// `--terminal`: the same cases at a bare zsh prompt in Terminal.app, the path a
+    /// terminal takes (no Accessibility check, mode from TIS). Comparisons drop trailing
+    /// spaces, which a terminal line does not keep apart from the empty rest of the line.
+    nonisolated(unsafe) private static var inTerminal = false
+    /// `--ghostty`: the terminal cases in a separate Ghostty instance.
+    nonisolated(unsafe) private static var inGhostty = false
+    private static var appID: String {
+        inGhostty ? "com.mitchellh.ghostty" : inTerminal ? "com.apple.Terminal" : "com.apple.TextEdit"
+    }
+    /// Terminal windows are told this title by probe.sh; keys go nowhere else, so another
+    /// window of the same app (this very session's Ghostty) is never typed into.
+    static let windowTitle = "keyboard-itda-probe"
+    /// How long the screen gets before it is read. Ghostty refreshes what it reports
+    /// through Accessibility well after it draws.
+    private static var settle: UInt64 { inGhostty ? 1000 : 200 }
+
+    /// `--via-app`: leave the conversion to the installed, running keyboard-itda.app: type
+    /// the keys, tap right ⌘, and read the screen. Covers the event tap, the buffer and the
+    /// hotkey, which the default mode skips by calling the converter directly.
+    nonisolated(unsafe) private static var viaApp = false
+
+    /// `--probe-close-terminal`: closes the probe's own Terminal windows (titled after
+    /// probe.command) once its shell has ended; other windows are left alone.
+    static func closeTerminalWindows() {
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Terminal") {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            for window in attribute(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            where (attribute(window, kAXTitleAttribute) as? String)?.contains("probe") == true {
+                if let close = attribute(window, kAXCloseButtonAttribute) {
+                    AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
+                }
+            }
+        }
+    }
+
     static func run() {
+        inGhostty = CommandLine.arguments.contains("--ghostty")
+        inTerminal = inGhostty || CommandLine.arguments.contains("--terminal")
+        viaApp = CommandLine.arguments.contains("--via-app")
         Task { @MainActor in
             let passed = await runAll()
             exit(passed ? 0 : 1)
@@ -56,7 +98,8 @@ enum Probe {
         var failures = 0
         print("case\tresult\tscreen\tsource\tafter\tscreen_check\ttotal_ms")
         do {
-            for testCase in cases {
+            // A terminal has no screen check, so a wrong buffer is not caught there.
+            for testCase in cases where !((inTerminal || viaApp) && testCase.buffer != nil) {
                 let line = try await run(testCase, sources: sources, converter: converter)
                 if !line.passed { failures += 1 }
                 print(line.text)
@@ -77,49 +120,123 @@ enum Probe {
                             converter: Converter) async throws -> (passed: Bool, text: String) {
         sources.select(.english)
         try await pause(80)
-        try press(kVK_ANSI_A, flags: .maskCommand)
-        try press(kVK_Delete)
-        try await pause(80)
+        try await clear()
         sources.select(testCase.startIn)
         try await pause(150)
         try await type(testCase.typed)
         try await pause(150)
-        let before = ScreenText.focusedValue() ?? "?"
+        let before = read()
         let sourceBefore = InputSources.currentID() ?? "?"
 
-        var buffer = WordBuffer()
-        for character in testCase.buffer ?? testCase.typed {
-            if character == " " {
-                buffer.boundary(character, at: ProcessInfo.processInfo.systemUptime)
-            } else {
-                buffer.type(character)
+        let record: ConversionRecord?
+        if viaApp {
+            // A wrong buffer cannot be handed to the app; those cases are skipped below.
+            try tapRightCommand()
+            try await pause(150)
+            record = nil
+        } else {
+            var buffer = WordBuffer()
+            for character in testCase.buffer ?? testCase.typed {
+                if character == " " {
+                    buffer.boundary(character, at: ProcessInfo.processInfo.systemUptime)
+                } else {
+                    buffer.type(character)
+                }
+            }
+            record = await withCheckedContinuation { continuation in
+                converter.convert(buffer: buffer, triggeredAt: ProcessInfo.processInfo.systemUptime) {
+                    continuation.resume(returning: $0)
+                }
             }
         }
-        let record = await withCheckedContinuation { continuation in
-            converter.convert(buffer: buffer, triggeredAt: ProcessInfo.processInfo.systemUptime) {
-                continuation.resume(returning: $0)
-            }
-        }
-        try await pause(200)
-        let screen = ScreenText.focusedValue() ?? "?"
+        try await pause(settle)
+        let screen = read()
         let source = sources.currentMode
-        try await type(testCase.thenType)
-        try await pause(200)
-        let after = ScreenText.focusedValue() ?? "?"
+        // Ghostty draws a composing syllable apart from the terminal text and reports it
+        // only once committed, so a space ends it before reading.
+        let commitAfter = inGhostty && testCase.expectedSource == .korean && !testCase.thenType.isEmpty
+        try await type(testCase.thenType + (commitAfter ? " " : ""))
+        try await pause(settle)
+        let after = read()
 
-        let passed = screen == testCase.expected && source == testCase.expectedSource
-            && after == testCase.expectedAfter
+        let expected = inTerminal ? trimmed(testCase.expected) : testCase.expected
+        let expectedAfter = inTerminal ? trimmed(testCase.expectedAfter) : testCase.expectedAfter
+        // Case is not compared: TextEdit capitalises the first word of a sentence however
+        // it was typed (figma␣ → Figma␣), as it would for a person typing it in English.
+        let passed = screen.lowercased() == expected.lowercased() && source == testCase.expectedSource
+            && after.lowercased() == expectedAfter.lowercased()
         let text = [testCase.name, passed ? "통과" : "실패",
-                    mark(screen, testCase.expected), mark(name(source), name(testCase.expectedSource)),
-                    mark(after, testCase.expectedAfter), record.screenCheck.rawValue,
-                    String(format: "%.1f", record.totalMs),
+                    mark(screen, expected), mark(name(source), name(testCase.expectedSource)),
+                    mark(after, expectedAfter), record?.screenCheck.rawValue ?? "앱",
+                    record.map { String(format: "%.1f", $0.replaceMs) } ?? "-",
                     "| 변환 전 화면 \"\(before)\" 소스 \(sourceBefore.split(separator: ".").last ?? "?")"
-                    + " → \(record.direction) 삭제 \(record.deleteCount) \(record.result.rawValue)"].joined(separator: "\t")
+                    + (record.map { " → \($0.direction) 삭제 \($0.deleteCount) \($0.result.rawValue)" } ?? "")].joined(separator: "\t")
         return (passed, text)
     }
 
+    /// Stops unless the probe's own window has keyboard focus.
+    @MainActor
+    private static func guardFocus() throws {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == appID else {
+            throw Stop(reason: "\(appID)이 앞에 있지 않아 멈춤")
+        }
+        guard inTerminal else { return }
+        var window: CFTypeRef?
+        var title: CFTypeRef?
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window, CFGetTypeID(window) == AXUIElementGetTypeID(),
+              AXUIElementCopyAttributeValue(window as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success,
+              (title as? String)?.contains(windowTitle) == true
+        else { throw Stop(reason: "시험 창이 아닌 창에 포커스가 있어 멈춤") }
+    }
+
+    /// Right ⌘ pressed and released alone: the app's conversion key.
+    @MainActor
+    private static func tapRightCommand() throws {
+        try guardFocus()
+        let source = CGEventSource(stateID: .hidSystemState)
+        for (down, flags) in [(true, CGEventFlags.maskCommand), (false, [])] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_RightCommand), keyDown: down)
+            event?.type = .flagsChanged
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    @MainActor
+    private static func clear() async throws {
+        if inTerminal {
+            try press(kVK_ANSI_U, flags: .maskControl)  // the tty's line kill
+            try await pause(80)
+            return
+        }
+        // Select-all can miss right after a conversion; clear until the field is empty.
+        for _ in 0..<3 where ScreenText.focusedValue()?.isEmpty == false {
+            try press(kVK_ANSI_A, flags: .maskCommand)
+            try await pause(40)
+            try press(kVK_Delete)
+            try await pause(80)
+        }
+    }
+
+    /// The field, or in a terminal the line being typed.
+    private static func read() -> String {
+        let value = ScreenText.focusedValue() ?? "?"
+        guard inTerminal else { return value }
+        var line = String(value.split(separator: "\n", omittingEmptySubsequences: false)
+            .last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "")
+        if line.hasPrefix("> ") { line.removeFirst(2) }  // the probe shell's prompt
+        return trimmed(line)
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        String(text.reversed().drop { $0 == " " }.reversed())
+    }
+
     private static func mark(_ got: String, _ wanted: String) -> String {
-        got == wanted ? "✓ \(got)" : "✗ \(got) (기대: \(wanted))"
+        let shown = got.replacingOccurrences(of: "\n", with: "⏎")
+        return got.lowercased() == wanted.lowercased() ? "✓ \(shown)" : "✗ \(shown) (기대: \(wanted))"
     }
 
     private static func name(_ mode: InputMode?) -> String {
@@ -130,7 +247,7 @@ enum Probe {
         }
     }
 
-    // MARK: Typing, only ever into TextEdit
+    // MARK: Typing, only ever into the probe's own window
 
     @MainActor
     private static func type(_ text: String) async throws {
@@ -144,9 +261,7 @@ enum Probe {
     @MainActor
     private static func press(_ keyCode: Int, flags: CGEventFlags = []) throws {
         // Never type into anything else the person may have brought forward.
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" else {
-            throw Stop(reason: "TextEdit이 앞에 있지 않아 멈춤")
-        }
+        try guardFocus()
         let source = CGEventSource(stateID: .hidSystemState)
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: keyDown)

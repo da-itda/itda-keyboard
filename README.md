@@ -38,7 +38,12 @@ python3 Tools/build_app.py --install --open
 개발용 자가 시험 (터미널에 손쉬운 사용 권한 필요, TextEdit에 실제로 키를 입력하므로 실행 중 키보드를 만지지 않는다):
 
 ```
-Tools/probe.sh                 # 변환 시나리오
-Tools/probe.sh --probe-switch  # 입력 소스 전환 방식 비교
-Tools/probe.sh --probe-inject  # 텍스트 주입 키코드 비교
+Tools/probe.sh                               # TextEdit, 변환 함수 직접
+Tools/probe.sh --probe --via-app             # TextEdit, 설치된 앱 + 오른쪽 ⌘
+Tools/probe.sh --probe --via-app --terminal  # Terminal.app (zsh -f, Return 안 누름)
+Tools/probe.sh --probe --via-app --ghostty   # 별도 Ghostty 인스턴스
+Tools/probe.sh --probe-switch                # 입력 소스 전환 방식 비교
+Tools/probe.sh --probe-inject                # 텍스트 주입 키코드 비교
 ```
+
+터미널 시험은 창 제목이 `keyboard-itda-probe`인 창에 포커스가 있을 때만 키를 보낸다.

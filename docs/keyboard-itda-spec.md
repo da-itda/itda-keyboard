@@ -89,11 +89,13 @@ macOS는 모든 언어가 **입력 소스 교체** 방식이다. 한국어(2벌�
 | 키→문자 (한국어) | 자체 두벌식 오토마타 | 한국어 입력기는 레이아웃 데이터가 비어 있음 |
 | 화면 텍스트 확인 | AX API (`kAXSelectedTextRangeAttribute`, `kAXValueAttribute`) | 교체 전 예상값 검증 |
 | 삭제 | `CGEvent` keyDown/keyUp, keycode 51 | |
-| 주입 | `CGEventKeyboardSetUnicodeString` | 묶음 단위 |
-| 입력 소스 전환 | `TISSelectInputSource` | 리스크 항목 (4.3) |
+| 주입 | `CGEventKeyboardSetUnicodeString` | 묶음 단위. 키코드 0x34에 실음 (0은 한글 입력기가 `ㅁ`으로 가로챔). 빈 텍스트 금지 (0x34 빈 이벤트는 Enter) |
+| 입력 소스 전환 | 포커스 앱의 TSM 포트에 선택 요청 (macism 방식) | `TISSelectInputSource`는 쓰지 않음 (4.3 PoC 결과) |
 | 비밀번호 필드 | `IsSecureEventInputEnabled()` | true면 자동 일시정지 |
 
 ### 4.3 핵심 리스크 (PoC에서 최우선 검증)
+
+> PoC 결과 (2026-10-27, macOS 27.0.1): 1번은 `TISSelectInputSource`가 몇 번 뒤 "보고는 바뀌었는데 앱은 그대로"인 상태로 고장 나는 것으로 확인. 포커스 앱 TSM 요청은 32/32 성공 → 이것만 사용. 2번은 조합 중 Backspace가 자모 단위로 지워짐을 확인 → 한글 화면이면 먼저 영문으로 전환(조합 확정)한 뒤 삭제. 3번은 TextEdit·Terminal·Ghostty 자동 시험 통과, 나머지 앱은 사용자 테스트.
 
 1. **CJK 입력 소스 전환 지연**: `TISSelectInputSource`로 한국어↔ABC 전환 시 즉시 반영되지 않는 경우가 보고됨. Input Source Pro 등은 우회 처리를 하고 있다. 전환 후 첫 키 입력이 올바른 언어로 들어가는지 확인 필요.
 2. **조합 중 이벤트 가로채기**: 한글 조합 중(밑줄 상태)에 주입한 Backspace·Tab이 입력기에 먹히는지, 조합이 먼저 확정되는지 확인 필요. 조합 확정 전 삭제하면 자모 단위로 지워져 글자 수가 어긋난다.

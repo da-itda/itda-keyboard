@@ -22,24 +22,25 @@ struct ConversionRecord {
     let resultCheck: ScreenText.Check
     let switchMethod: String
     let commitWaitMs: Double
-    let totalMs: Double
+    /// Hotkey release to the last event posted and the switch requested.
+    let replaceMs: Double
     let result: Result
 
-    static let header = "time\tapp\tdirection\tdeleted\tinserted\tscreen_check\tresult_check\tswitch\tcommit_wait_ms\ttotal_ms\tresult"
+    static let header = "time\tapp\tdirection\tdeleted\tinserted\tscreen_check\tresult_check\tswitch\tcommit_wait_ms\treplace_ms\tresult"
 
     var line: String {
         let time = ISO8601DateFormatter().string(from: date)
         return [time, app, direction, String(deleteCount), String(insertCount), screenCheck.rawValue,
                 resultCheck.rawValue, switchMethod, String(format: "%.1f", commitWaitMs),
-                String(format: "%.1f", totalMs), result.rawValue].joined(separator: "\t")
+                String(format: "%.1f", replaceMs), result.rawValue].joined(separator: "\t")
     }
 }
 
 enum ConversionLog {
     static let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/keyboard-itda", isDirectory: true)
-    /// v2: the columns changed when the result check and switch method were added.
-    static let file = folder.appendingPathComponent("conversions-v2.tsv")
+    /// v3: replace_ms no longer includes the 80 ms wait for the result check.
+    static let file = folder.appendingPathComponent("conversions-v3.tsv")
 
     static func append(_ record: ConversionRecord) {
         do {

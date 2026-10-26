@@ -7,6 +7,7 @@ enum Entry {
         #if DEBUG
         // `keyboard-itda --probe` from a terminal runs the replacement on TextEdit under the
         // terminal's own permissions (Tools/probe). Debug builds only.
+        if CommandLine.arguments.contains("--probe-close-terminal") { return Probe.closeTerminalWindows() }
         if CommandLine.arguments.contains("--probe") { return Probe.run() }
         if CommandLine.arguments.contains("--probe-switch") { return SwitchProbe.run() }
         if CommandLine.arguments.contains("--probe-inject") { return InjectProbe.run() }
@@ -45,7 +46,7 @@ private struct MenuContent: View {
         Text(status)
         Text("입력 소스: \(model.sourceName)")
         if let record = model.lastRecord {
-            Text("마지막 변환: \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.totalMs))ms")
+            Text("마지막 변환: \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.replaceMs))ms")
             Text("화면 확인: 변환 전 \(record.screenCheck.rawValue) · 변환 후 \(record.resultCheck.rawValue)")
         }
         Text("변환: 오른쪽 ⌘를 한 번 눌렀다 떼기")
