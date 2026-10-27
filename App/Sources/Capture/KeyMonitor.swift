@@ -44,7 +44,7 @@ final class KeyMonitor {
     /// Fails until Accessibility is granted; the caller retries.
     func start() -> Bool {
         if tap != nil { return true }
-        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
             .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -92,9 +92,15 @@ final class KeyMonitor {
             log.notice("event tap re-enabled after \(type.rawValue)")
             return pass
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            // ⌘-click (selecting files in Finder) is not the switch.
+            if rightCommandDownAt != nil { keyPressedWithRightCommand = true }
             // A click does not move a terminal's cursor (a shell, Claude Code's input), so
             // the word before it is still there for the switch.
-            if !ScreenText.frontmostIsTerminal { onClick?() }
+            if !ScreenText.frontmostIsTerminal, !isExcluded, !IsSecureEventInputEnabled() { onClick?() }
+            return pass
+        case .scrollWheel:
+            // ⌘-scroll zooms.
+            if rightCommandDownAt != nil { keyPressedWithRightCommand = true }
             return pass
         case .flagsChanged:
             watchRightCommand(event)
@@ -146,7 +152,7 @@ final class KeyMonitor {
             keyPressedWithRightCommand = false
         } else if let downAt = rightCommandDownAt {
             rightCommandDownAt = nil
-            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused, !isExcluded {
+            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused, !isExcluded, !IsSecureEventInputEnabled() {
                 // Act after the tap has handed this event back.
                 DispatchQueue.main.async { [weak self] in self?.onConvert?(now) }
             }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 /// One line per conversion in ~/Library/Logs/keyboard-itda/conversions.tsv, for the
 /// latency and compatibility checks (spec 12). Counts and timings only: the words
@@ -101,7 +102,7 @@ enum DevTypingLog {
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "devTypingLog") }
 
     static func write(_ event: String, _ fields: [String: Any]) {
-        guard isOn else { return }
+        guard isOn, !ExcludedApps.frontmostIsExcluded, !IsSecureEventInputEnabled() else { return }
         var entry = fields
         entry["t"] = ISO8601DateFormatter().string(from: Date())
         entry["event"] = event

@@ -23,6 +23,9 @@ public struct Decider: Sendable {
         /// A two-key word typed in English mode converts when its Korean reading is this
         /// common and the keys are no English word: `sp` 네, `rm` 그, `dl` 이.
         public var commonShortKorean = 100.0
+        /// In a Korean sentence, a broken word of four keys or fewer converts to English only
+        /// when this common: fast Korean typing leaves broken words too.
+        public var typoGuardEnglish = 1_000.0
 
         public init() {}
     }
@@ -225,11 +228,42 @@ public struct Decider: Sendable {
         case .korean:
             // The screen shows Korean; is it English typed in the wrong mode?
             if koreanCount >= thresholds.commonKorean { return verdict(false, .commonWord) }
-            if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord {
+            // Inside Korean, a short broken word is a typo more often than rare English: ㄴ지
+            // is not swl.
+            // Capitals were typed on purpose (MBC), so they are no typo.
+            let rareInKorean = previousWasKorean == true && keys.count <= 4 && english < thresholds.typoGuardEnglish
+                && !englishCapital
+            if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord, !rareInKorean {
                 return verdict(true, .knownWord)
             }
-            if margin < -thresholds.withoutWord { return verdict(true, .keyPattern) }
+            if margin < -thresholds.withoutWord, !(rareInKorean && broken) { return verdict(true, .keyPattern) }
             return verdict(false, .unclear)
+        }
+    }
+
+    /// Whether the word being typed reads like the other language on screen, though it may
+    /// not be sure enough to convert: Korean mode showing broken jamo (ㅗ디ㅣ for hel…), or
+    /// English mode showing keys that make whole Korean syllables and no English word
+    /// (dkssud). For the label while typing; the person decides with the switch.
+    public func looksMistyped(word: String, screen: InputMode) -> Bool {
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: ""), piece.count >= 3,
+              let keys = KeyStroke.keys(typed: piece)
+        else { return false }
+        let form = String(piece).lowercased()
+        if learned[form] == screen { return false }
+        var reading = TwoSetKorean.compose(keys)
+        switch screen {
+        case .korean:
+            // A consonant at the end may yet start the next syllable (있ㄷ on the way to 있다).
+            if let last = reading.last, ManualConversion.isLoneJamo(last), !Self.isVowelJamo(last) { reading.removeLast() }
+            let lone = reading.filter(ManualConversion.isLoneJamo)
+            return !lone.isEmpty && Set(lone).count > 1 || lone.contains(where: Self.isVowelJamo)
+        case .english:
+            guard !reading.contains(where: ManualConversion.isLoneJamo),
+                  !piece.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) })
+            else { return false }
+            return englishWords.count(form) < thresholds.knownEnglish
+                && korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece)) > thresholds.withWord
         }
     }
 
@@ -319,6 +353,10 @@ public struct Decider: Sendable {
         }
         let runs = split.indices.filter { split[$0].letters }
         guard !runs.isEmpty, split.count > 1 else { return nil }
+        // One word with punctuation around it (ㅁ사합니다.) is the piece rules' to judge.
+        if runs.count == 1, split.allSatisfy({ $0.letters || $0.text.allSatisfy { ".,-_".contains($0) } }) {
+            return nil
+        }
         // Chat with punctuation (ㅋㅋ., ㅠㅠ!) stays.
         if runs.count == 1, let strokes = KeyStroke.keys(typed: split[runs[0]].text) {
             let reading = TwoSetKorean.compose(strokes)
@@ -348,7 +386,13 @@ public struct Decider: Sendable {
                     english = true
                 } else if !broken, koreanWord {
                     english = false
-                } else if broken || (afterDigit && units.contains(lower)) {
+                } else if (afterDigit && units.contains(lower))
+                            || (broken && (englishCount >= thresholds.knownEnglish || part.text.count <= 2
+                                           || englishMargin(part.text) > thresholds.withWord)) {
+                    // Broken and English-looking: a Korean typo is broken too.
+                    english = true
+                } else if broken, isLast, let josa = JosaSplitter.candidates(typed: part.text).first,
+                          TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
                     english = true
                 } else if englishCount >= thresholds.knownEnglish {
                     english = true

@@ -38,6 +38,55 @@ struct TypingSessionTests {
         #expect(learned.isEmpty)
     }
 
+    /// Presses the switch and reports the outcome as the app would.
+    private func pressSwitch(_ session: inout TypingSession, at time: Double) -> TypingSession.Effects {
+        let effects = session.switchPressed(at: time, inTerminal: true) { nil }
+        guard let conversion = effects.conversion else { return effects }
+        return session.finished(conversion, carried: conversion.choices.first { $0.screen == .english } ?? conversion.choices.first)
+    }
+
+    @Test func switchingANameToJamoTeachesNothing() throws {
+        var session = try session()
+        var time = 0.0
+        // aside typed right, then the switch (a ⌘-click once did this in Finder): ㅁ냥ㄷ.
+        _ = type("aside", &session, mode: .english, at: &time)
+        #expect(pressSwitch(&session, at: time + 1).learned.isEmpty)
+    }
+
+    @Test func switchingStraightBackForgets() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("secret ", &session, mode: .english, at: &time)
+        // Flipped to Korean by mistake: jamo, so nothing learned …
+        #expect(pressSwitch(&session, at: time + 1).learned.isEmpty)
+        // … and flipped back: still nothing learned, nothing left behind.
+        let back = pressSwitch(&session, at: time + 2)
+        #expect(session.learned["secret"] == nil)
+        #expect(back.learned.allSatisfy { $0.meant == .english })
+    }
+
+    @Test func labelWhileAWordLooksMistyped() throws {
+        var session = try session()
+        var time = 0.0
+        // hell typed in Korean mode shows ㅗ디ㅣ: before any space, the label says hell.
+        var label: TypingSession.Label?
+        for character in "hell" {
+            time += 0.1
+            _ = session.key(.letter(character), screen: .korean, inTerminal: false, at: time)
+            label = session.preview(screen: .korean, inTerminal: false)
+        }
+        #expect(label?.text == "hell")
+        // 안녕하 typed right in Korean mode shows nothing.
+        var quiet = try self.session()
+        var shown = false
+        for character in "dkssudgk" {
+            time += 0.1
+            _ = quiet.key(.letter(character), screen: .korean, inTerminal: false, at: time)
+            if quiet.preview(screen: .korean, inTerminal: false) != nil { shown = true }
+        }
+        #expect(!shown)
+    }
+
     @Test func bracketEndsAWord() throws {
         var session = try session()
         var time = 0.0

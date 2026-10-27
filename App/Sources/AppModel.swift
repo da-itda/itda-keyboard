@@ -158,6 +158,7 @@ final class AppModel: ObservableObject {
                 let seconds = ProcessInfo.processInfo.systemUptime - started
                 await MainActor.run {
                     AppModel.shared.session.decider = decider
+                    AppModel.shared.dropLearnedNotWorthKeeping()
                     AppModel.shared.packLoaded = true
                     AppModel.shared.log.notice("language pack loaded in \(seconds, format: .fixed(precision: 2)) s")
                 }
@@ -227,6 +228,10 @@ final class AppModel: ObservableObject {
     }
 
     private func carryOut(_ effects: TypingSession.Effects) {
+        for keys in effects.forgotten {
+            forget(keys)
+            DevTypingLog.write("학습 취소", ["keys": keys])
+        }
         for lesson in effects.learned {
             remember(lesson.keys, meant: lesson.meant)
             DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영"])
@@ -305,6 +310,15 @@ final class AppModel: ObservableObject {
         learned.learn(keys, meant: meant)
         learnedChanged()
         log.info("learned a word (\(self.learnedCount) in all)")
+    }
+
+    /// Learned words the switch would not teach now go (see TypingSession).
+    private func dropLearnedNotWorthKeeping() {
+        let drop = session.learnedNotWorthKeeping()
+        guard !drop.isEmpty else { return }
+        for keys in drop { forget(keys) }
+        log.notice("dropped \(drop.count) learned words that make no word")
+        DevTypingLog.write("학습 정리", ["dropped": drop])
     }
 
     func forget(_ keys: String) {

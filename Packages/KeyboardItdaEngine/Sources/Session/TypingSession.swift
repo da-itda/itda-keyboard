@@ -90,6 +90,8 @@ public struct TypingSession: Sendable {
         public var note: Note?
         /// Words learned, to be saved.
         public var learned: [(keys: String, meant: InputMode)] = []
+        /// Words to forget: a fix taken straight back.
+        public var forgotten: [String] = []
         /// Hide the label now.
         public var hideLabel = false
         /// Call `check` once the caret has rested a moment.
@@ -99,7 +101,7 @@ public struct TypingSession: Sendable {
 
         public static func == (a: Effects, b: Effects) -> Bool {
             a.conversion == b.conversion && a.note == b.note && a.hideLabel == b.hideLabel
-                && a.checkSoon == b.checkSoon
+                && a.checkSoon == b.checkSoon && a.forgotten == b.forgotten
                 && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
         }
     }
@@ -146,6 +148,7 @@ public struct TypingSession: Sendable {
     private var wordAfterClosing = false
     private var previewWord = ""
     private var previewRun = 0
+    private var mistypedRun = 0
     private var nextID = 0
     /// What each pending manual conversion acts on, to learn from once it is done, and
     /// whether the line has the word yet (a word still being typed is not in it).
@@ -390,13 +393,52 @@ public struct TypingSession: Sendable {
             } else {
                 line.type(carried.plan.insert)
             }
-            // Fixed by hand once, done automatically from now on.
-            if let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan) {
-                effects.learned.append(learn(lesson.keys, meant: lesson.meant))
-            }
             previousWasKorean = carried.plan.target == .korean
+            guard let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan)
+            else { return effects }
+            // The same word switched straight back: the first switch was a mistake, so
+            // whatever it taught goes, and the word is as it was.
+            if let last = lastManual, last.keys == lesson.keys, typedCount == last.typedCount {
+                lastManual = nil
+                if let before = last.before { learned[lesson.keys] = before } else { learned[lesson.keys] = nil }
+                if last.taught { effects.forgotten.append(lesson.keys) }
+                if let before = last.before, last.taught { effects.learned.append((lesson.keys, before)) }
+                return effects
+            }
+            // Fixed by hand once, done automatically from now on, if the fix makes a word:
+            // switching aside to ㅁ냥ㄷ or 한번 to gksqjs teaches nothing.
+            let taught = makesAWord(lesson.keys, meant: lesson.meant, insert: carried.plan.insert)
+            lastManual = (lesson.keys, learned[lesson.keys], typedCount, taught)
+            if taught { effects.learned.append(learn(lesson.keys, meant: lesson.meant)) }
         }
         return effects
+    }
+
+    /// The last switch by hand, for taking it straight back: the word's keys, what was
+    /// learned for it before, the key count then, and whether it taught anything.
+    private var lastManual: (keys: String, before: InputMode?, typedCount: Int, taught: Bool)?
+
+    /// Learned words that would not be learned now (from before the rule, or a ⌘-click
+    /// taken for the switch): 것은 kept English, aside turned to ㅁ냥ㄷ.
+    public func learnedNotWorthKeeping() -> [String] {
+        learned.compactMap { keys, meant in
+            let insert = meant == .korean ? Self.reading(keys, .korean) : keys
+            return makesAWord(keys, meant: meant, insert: insert) ? nil : keys
+        }
+    }
+
+    /// Whether a fix by hand turned the word into something worth learning: Korean with no
+    /// lone jamo, or English that is a listed word or came from broken Korean.
+    private func makesAWord(_ keys: String, meant: InputMode, insert: String) -> Bool {
+        guard let decider, let strokes = KeyStroke.keys(typed: keys) else { return true }
+        let korean = TwoSetKorean.compose(strokes)
+        switch meant {
+        case .korean:
+            return !insert.contains(where: ManualConversion.isLoneJamo)
+        case .english:
+            return decider.englishWords.count(keys) >= decider.thresholds.knownEnglish
+                || korean.contains(where: ManualConversion.isLoneJamo)
+        }
     }
 
     /// Undos per word since launch.
@@ -435,28 +477,37 @@ public struct TypingSession: Sendable {
         let current = buffer.current
         let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
         previewWord = current
-        if !grew { previewRun = 0 }
+        if !grew { previewRun = 0; mistypedRun = 0 }
         guard previewEnabled, automatic, editing == nil, checked == nil, current.count >= 3, var decider,
               let screen,
               let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
               let keys = KeyStroke.keys(typed: piece)
-        else { previewRun = 0; return nil }
+        else { previewRun = 0; mistypedRun = 0; return nil }
         decider.learned = learned
         let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
                                       previousWasKorean: previousWasKorean, inTerminal: inTerminal)
-        guard let plan = verdict.plan else { previewRun = 0; return nil }
-        previewRun += 1
-        guard previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) else { return nil }
-        // What the piece will read: the part the plan keeps, then what it types.
         let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
-        let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
         // A terminal draws the syllable being composed apart from its text: two columns.
         let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
         let anchor: Label.Anchor = inTerminal
             ? .terminal(before: line.beforeCaret + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
                         after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
             : .caret
-        return Label(text: result, target: plan.target, hint: "", anchor: anchor)
+        previewRun = verdict.plan == nil ? 0 : previewRun + 1
+        mistypedRun = decider.looksMistyped(word: current, screen: screen) ? mistypedRun + 1 : 0
+        if let plan = verdict.plan, previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) {
+            // What the space will make of it: the part the plan keeps, then what it types.
+            let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
+            return Label(text: result, target: plan.target, hint: "", anchor: anchor)
+        }
+        // Not sure enough to convert, but it reads like the other language: show what the
+        // keys say there; the switch takes it (two prefixes in a row, from three keys: words
+        // typed right show it 0.00% of the time, `langpack eval`, 2026-10-27).
+        if mistypedRun >= 2, let plan = ManualConversion.plan(word: current, trailing: "", screen: screen) {
+            let other = String(onScreen.dropLast(plan.deleteCount)) + plan.insert
+            return Label(text: other, target: plan.target, hint: "⌘", anchor: anchor)
+        }
+        return nil
     }
 
     /// The caret has rested after moving: the word just before it, read in the other

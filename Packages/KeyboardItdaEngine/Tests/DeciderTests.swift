@@ -118,6 +118,12 @@ struct DeciderTests {
         #expect(try fixed("PR", .korean, after: nil) == "PR ")
     }
 
+    @Test func koreanTyposStayKorean() throws {
+        // From the person's typing log (2026-10-27): a typo in Korean is no English word.
+        #expect(try fixed("atkgkqslek.", .korean, after: true) == nil)  // ㅁ사합니다.
+        #expect(try fixed("swl", .korean, after: true) == nil)           // ㄴ지
+    }
+
     @Test func conversationalEndings() throws {
         #expect(try fixed("dhody", .english, after: nil) == "왜요 ")
     }
