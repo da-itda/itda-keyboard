@@ -6,14 +6,14 @@ struct WordBufferTests {
     @Test func targetsTheWordBeingTyped() {
         var buffer = WordBuffer()
         "dkssud".forEach { buffer.type($0) }
-        #expect(buffer.target(now: 0, window: 3)! == ("dkssud", ""))
+        #expect(buffer.target(now: 0, window: 3).map { ($0.word, $0.trailing) }! == ("dkssud", ""))
     }
 
     @Test func targetsTheEndedWordWithinTheWindow() {
         var buffer = WordBuffer()
         "dkssud".forEach { buffer.type($0) }
         buffer.boundary(" ", at: 10)
-        #expect(buffer.target(now: 12, window: 3)! == ("dkssud", " "))
+        #expect(buffer.target(now: 12, window: 3).map { ($0.word, $0.trailing) }! == ("dkssud", " "))
         #expect(buffer.target(now: 13.5, window: 3) == nil)
     }
 
@@ -30,7 +30,7 @@ struct WordBufferTests {
         "ab".forEach { buffer.type($0) }
         buffer.boundary(" ", at: 0)
         buffer.type("c")
-        #expect(buffer.target(now: 0, window: 3)! == ("c", ""))
+        #expect(buffer.target(now: 0, window: 3).map { ($0.word, $0.trailing) }! == ("c", ""))
     }
 
     @Test func backspaceRemovesOneKeyThenForgets() {

@@ -162,4 +162,114 @@ struct TypingSessionTests {
         _ = session.key(.left, screen: .korean, inTerminal: true, at: time)
         #expect(session.check(screenText: nil, inTerminal: true)?.text == "gkfn")
     }
+
+    /// Presses the switch and carries out the choice for a word shown in `shown` mode.
+    private func pressSwitch(_ session: inout TypingSession, shown: InputMode, at time: Double)
+        -> (conversion: TypingSession.Conversion?, effects: TypingSession.Effects) {
+        let effects = session.switchPressed(at: time, inTerminal: true) { nil }
+        guard let conversion = effects.conversion else { return (nil, effects) }
+        return (conversion, session.finished(conversion, carried: conversion.choices.first { $0.screen == shown }))
+    }
+
+    private func keys(_ keys: [TypingSession.Key], _ session: inout TypingSession, mode: InputMode, at time: inout Double) {
+        for key in keys {
+            time += 0.1
+            _ = session.key(key, screen: mode, inTerminal: true, at: time)
+        }
+    }
+
+    @Test func backspaceInKoreanKeepsTheWordForTheSwitch() throws {
+        var session = try session()
+        var time = 0.0
+        // model in Korean mode with a slip: ㅡㅐㅇ다, ⌫ takes ㅏ, l makes 디.
+        _ = type("modek", &session, mode: .korean, at: &time)
+        keys([.backspace], &session, mode: .korean, at: &time)
+        #expect(session.buffer.koreanReading == "ㅡㅐㅇㄷ")
+        _ = type("l", &session, mode: .korean, at: &time)
+        let flip = pressSwitch(&session, shown: .korean, at: time + 0.5)
+        let plan = try #require(flip.conversion?.choices.first { $0.screen == .korean }?.plan)
+        #expect(plan.expectedOnScreen == "ㅡㅐㅇ디")
+        #expect(plan.insert == "model")
+    }
+
+    @Test func backspaceCommitsTheSyllablesBefore() throws {
+        var session = try session()
+        var time = 0.0
+        // 가가, ⌫ ⌫ leaves 가 committed; ㄴ then stands apart: 가ㄴ, not 간.
+        _ = type("rkrk", &session, mode: .korean, at: &time)
+        keys([.backspace, .backspace], &session, mode: .korean, at: &time)
+        _ = type("s", &session, mode: .korean, at: &time)
+        #expect(session.buffer.koreanReading == "가ㄴ")
+        let flip = pressSwitch(&session, shown: .korean, at: time + 0.5)
+        let plan = try #require(flip.conversion?.choices.first { $0.screen == .korean }?.plan)
+        #expect(plan.deleteCount == 2)
+        #expect(plan.expectedOnScreen == "가ㄴ")
+        // A whole syllable goes once nothing is being composed: 각 then ⌫ ⌫ ⌫ … is empty.
+        var other = try self.session()
+        _ = type("rkr", &other, mode: .korean, at: &time)
+        keys([.backspace], &other, mode: .korean, at: &time)
+        #expect(other.buffer.koreanReading == "가")
+        keys([.backspace, .backspace], &other, mode: .korean, at: &time)
+        #expect(other.buffer.current.isEmpty)
+    }
+
+    @Test func switchAgainTakesItBack() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("itda", &session, mode: .english, at: &time)
+        let first = pressSwitch(&session, shown: .english, at: time + 0.5)
+        #expect(first.conversion?.choices.first { $0.screen == .english }?.plan.insert == "ㅑㅅㅇㅁ")
+        let second = pressSwitch(&session, shown: .korean, at: time + 1)
+        let back = try #require(second.conversion?.choices.first)
+        #expect(back.plan.expectedOnScreen == "ㅑㅅㅇㅁ")
+        #expect(back.plan.insert == "itda")
+        #expect(session.learned["itda"] == nil)
+    }
+
+    @Test func wordGoesOnAfterTheSwitch() throws {
+        var session = try session()
+        var time = 0.0
+        // SSH typed in Korean mode (ㄴㄴㅗ), switched, then 도 typed on in English mode.
+        _ = type("SSH", &session, mode: .korean, at: &time)
+        _ = pressSwitch(&session, shown: .korean, at: time + 0.5)
+        let conversions = type("eh ", &session, mode: .english, at: &time)
+        #expect(conversions.first?.choices.first?.plan.insert == "도 ")
+        // ㅔ switched to p, then ro typed in English mode: pro, and the p is not learned.
+        var other = try self.session()
+        _ = type("p", &other, mode: .korean, at: &time)
+        #expect(pressSwitch(&other, shown: .korean, at: time + 0.5).effects.learned.isEmpty)
+        #expect(type("ro ", &other, mode: .english, at: &time).isEmpty)
+        #expect(other.line.beforeCaret == "pro ")
+    }
+
+    @Test func aShortWordBeforeGoesWithTheKoreanAfter() throws {
+        var session = try session()
+        var time = 0.0
+        let conversions = type("dj dkssud ", &session, mode: .english, at: &time)
+        let plan = try #require(conversions.first?.choices.first?.plan)
+        #expect(plan.expectedOnScreen == "dj dkssud ")
+        #expect(plan.insert == "어 안녕 ")
+        // An English word before stays: the 안녕 alone changes.
+        var other = try self.session()
+        let alone = type("the dkssud ", &other, mode: .english, at: &time)
+        #expect(alone.first?.choices.first?.plan.insert == "안녕 ")
+        #expect(alone.first?.choices.first?.plan.expectedOnScreen == "dkssud ")
+    }
+
+    @Test func keysAfterASourceSwitchAreNoWordToLearn() throws {
+        var session = try session()
+        var time = 0.0
+        // ㅎ typed in Korean mode, ⌃Space, then dkssud in English mode and the switch: 안녕
+        // comes, but the keys were a piece of a word on screen, so nothing is learned.
+        _ = type("g", &session, mode: .korean, at: &time)
+        session.sourceSwitched(from: .korean)
+        _ = type("dkssud", &session, mode: .english, at: &time)
+        let flip = pressSwitch(&session, shown: .english, at: time + 0.5)
+        #expect(flip.conversion?.choices.first { $0.screen == .english }?.plan.insert == "안녕")
+        #expect(flip.effects.learned.isEmpty)
+        // Typed from its start, the same is learned.
+        var whole = try self.session()
+        _ = type("dkssud", &whole, mode: .english, at: &time)
+        #expect(pressSwitch(&whole, shown: .english, at: time + 0.5).effects.learned.count == 1)
+    }
 }

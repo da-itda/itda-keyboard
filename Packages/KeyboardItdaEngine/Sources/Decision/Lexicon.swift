@@ -25,8 +25,8 @@ public struct Lexicon: Sendable {
     public var size: Int { counts.count }
 
     /// Every word, sorted, for looking up by how a word starts.
-    public func sortedWords() -> [String] {
-        counts.keys.sorted()
+    public func sortedWords(minimumCount: Double = 0) -> [String] {
+        counts.filter { $0.value >= minimumCount }.keys.sorted()
     }
 }
 

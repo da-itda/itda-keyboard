@@ -285,6 +285,8 @@ case "dictwords":
     print("\(kept.count) words → \(arguments[2])")
 case "simulate":
     try Simulation.main(arguments: arguments)
+case "replay":
+    try Replay.main(arguments: arguments)
 case "try":
     // langpack try <pack> english|korean [--after-korean] words…  — verdicts for a typed
     // sentence, word by word; --after-korean starts it as if a Korean word came before.

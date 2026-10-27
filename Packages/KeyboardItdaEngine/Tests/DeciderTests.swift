@@ -188,4 +188,41 @@ struct DeciderTests {
         #expect(try fixed("figma", .english, learned: ["figma": .english]) == nil)
         #expect(try fixed("rk", .english, learned: ["rk": .korean]) == "가 ")
     }
+
+    @Test func keysNoKoreanWordStartsWithShowEnglish() throws {
+        let decider = try #require(Self.decider)
+        // ㅇㄷ냐 (desi…), 챙ㄷ (code): no Korean word starts so, an English one does.
+        #expect(decider.cannotBeThisLanguage(word: "desi", screen: .korean))
+        #expect(decider.cannotBeThisLanguage(word: "code", screen: .korean))
+        // Korean on its way and chat shorthand do not: 안녀, 확, ㅇㅋ, 있는.
+        for keys in ["dkssu", "ghkr", "dz", "dlTsm", "rkskek"] {
+            #expect(!decider.cannotBeThisLanguage(word: keys, screen: .korean), "\(keys)")
+        }
+    }
+
+    @Test func noVowelIsNoEnglish() throws {
+        // 넵, 는 typed in English mode: no English word is written without a vowel.
+        #expect(try fixed("spq", .english, after: nil) == "넵 ")
+        #expect(try fixed("sms", .english, after: false) == "는 ")
+        // An acronym in capitals and listed words stay.
+        #expect(try fixed("SMS", .english, after: false) == nil)
+        #expect(try fixed("npm", .english, after: false) == nil)
+    }
+
+    @Test func moreKoreanTyposStayKorean() throws {
+        // From the log again: a key alone, Shift held a moment long, a letter before a particle: typos, not English.
+        #expect(DeciderTests.decider?.verdict(word: "c", trailing: " ", screen: .korean, previousWasKorean: nil,
+                                              inTerminal: true).plan == nil)
+        #expect(try fixed("RPthr", .korean, after: true) == nil)
+        #expect(try fixed("rdmfh", .korean, after: true) == nil)
+        #expect(try fixed("rwpfmf", .korean, after: true) == nil)
+        #expect(try fixed("dltSms", .korean, after: true) == nil)
+        #expect(try fixed("rthe", .korean, after: nil) == nil)
+        // A capital that starts a word is a name's: Dick (야차 on screen) is English.
+        #expect(try fixed("Dick", .korean, after: true) == "Dick ")
+        // QR in Korean mode is ㅃㄲ: an abbreviation all the same.
+        #expect(try fixed("QR", .korean, after: true) == "QR ")
+        // English with a particle still splits: PR를, keyboard-itda가.
+        #expect(try fixed("PRfmf", .korean, after: true) == "PR를 ")
+    }
 }

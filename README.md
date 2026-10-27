@@ -49,5 +49,6 @@ Tools/probe.sh --probe-inject                # 텍스트 주입 키코드 비교
 
 언어 데이터 평가: `swift run -c release --package-path Tools/langpack langpack eval LangPacks/ko-en data/raw` (원본 데이터 만들기는 `LangPacks/ko-en/SOURCES.md`).
 문장 시뮬레이션: `swift run -c release --package-path Tools/langpack langpack simulate LangPacks/ko-en Tools/langpack/scenarios.tsv [--verbose] [--app ax|terminal] [--policy 전부]` — 시나리오 문장을 여러 입력 습관으로 쳐 보고 맞은 비율을 냄. 위키 평가 문장은 `python3 -I Tools/langdata/sample_kowiki_sentences.py <dump> data/raw/ko/sentences_eval.tsv`.
+개발용 입력 기록 다시 판정: `swift run -c release --package-path Tools/langpack langpack replay LangPacks/ko-en ~/Library/Logs/keyboard-itda/typing-dev.jsonl [--programs 이름목록] [--skip HH:MM-HH:MM]` — 기록된 단어를 지금 엔진으로 다시 판정해 그때와 달라진 것과 지금 바꾸는 것을 보여 줌(시각은 UTC).
 
 터미널 시험은 창 제목이 `keyboard-itda-probe`인 창에 포커스가 있을 때만 키를 보낸다.

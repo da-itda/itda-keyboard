@@ -208,7 +208,7 @@ final class AppModel: ObservableObject {
         let effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
         switch key {
-        case .backspace: DevTypingLog.write("편집", ["key": "⌫"])
+        case .backspace: DevTypingLog.write("편집", ["key": "⌫", "word": session.buffer.current])
         case .left: DevTypingLog.write("편집", ["key": "←"])
         case .right: DevTypingLog.write("편집", ["key": "→"])
         case .caretElsewhere: DevTypingLog.write("편집", ["key": "↕"])
@@ -342,13 +342,15 @@ final class AppModel: ObservableObject {
 
     private func switchPressed(at time: TimeInterval) {
         let terminal = ScreenText.frontmostIsTerminal
+        let wordBefore = session.buffer.current
         checkGeneration += 1
         lastGenerationBump = "스위치"
         let effects = session.switchPressed(at: time, inTerminal: terminal) {
             terminal ? nil : Self.screenAroundCaret()
         }
         DevTypingLog.write("스위치", ["kind": effects.conversion?.kind.rawValue ?? "-",
-                                    "choices": effects.conversion?.choices.map { $0.plan.expectedOnScreen + " → " + $0.plan.insert } ?? []])
+                                    "choices": effects.conversion?.choices.map { $0.plan.expectedOnScreen + " → " + $0.plan.insert } ?? [],
+                                    "word": wordBefore, "line": String(session.line.beforeCaret.suffix(30))])
         carryOut(effects)
     }
 
@@ -466,8 +468,16 @@ final class AppModel: ObservableObject {
     private func refreshSource() {
         // A switch by the person mid-word leaves keys of two languages in the buffer; the
         // converter's own switches do not.
-        if ProcessInfo.processInfo.systemUptime > ignoreSourceChangesUntil { session.sourceSwitched(from: lastMode) }
-        lastMode = inputSources.currentMode
+        // Only a change of language: apps and the system post the notification for less
+        // (a focus change, the same source chosen again), and taking that for a switch cut
+        // the word being typed in two, so the switch then took only its end (ㅡ|ㅐㅇ디).
+        let mode = inputSources.currentMode
+        if mode != lastMode, ProcessInfo.processInfo.systemUptime > ignoreSourceChangesUntil {
+            DevTypingLog.write("입력 소스", ["to": mode == .korean ? "한" : mode == .english ? "영" : "-",
+                                         "word": session.buffer.current])
+            session.sourceSwitched(from: lastMode)
+        }
+        lastMode = mode
         switch inputSources.currentMode {
         case .korean: sourceName = "한국어 두벌식"
         case .english: sourceName = "영어 (\(InputSources.currentID()?.split(separator: ".").last ?? "?"))"

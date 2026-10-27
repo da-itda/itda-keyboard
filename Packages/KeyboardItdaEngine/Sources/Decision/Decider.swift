@@ -48,6 +48,7 @@ public struct Decider: Sendable {
         case token = "기호 낀 영어"
         case mixed = "영어+한국어"
         case installed = "설치된 프로그램"
+        case noVowel = "모음 없는 키"
     }
 
     public struct Verdict: Sendable {
@@ -99,6 +100,16 @@ public struct Decider: Sendable {
 
     /// How English words start, for telling from two keys that a word is no English.
     public var englishStarts: WordStarts
+    /// The same for English in common use (200 per billion and up), for saying a word on a
+    /// Korean screen was meant in English: a Korean typo starts some rare English word.
+    public var commonEnglishStarts: WordStarts
+    /// How Korean words start, as the keys that type them (`dkssud` for 안녕): ㅇㄷ냐 is
+    /// the start of no Korean word, so it was typed for English (design).
+    public var koreanStarts: WordStarts
+
+    /// Words of chat the encyclopedia lists lack (넵, 웅, 헐): common Korean all the same.
+    public var chatKorean: Set<String> = ["넵", "넹", "넵넵", "네넵", "네넹", "웅", "웅웅", "응응", "헐", "헉", "앗", "엇",
+                                          "엥", "오키", "굿", "아하", "오호", "흠", "음", "넴", "녜", "옙", "예압", "ㅇㅋ"]
 
     public init(korean: KeyModel, english: KeyModel, koreanWords: Lexicon, englishWords: Lexicon) {
         self.korean = korean
@@ -106,6 +117,18 @@ public struct Decider: Sendable {
         self.koreanWords = koreanWords
         self.englishWords = englishWords
         englishStarts = WordStarts(englishWords.sortedWords())
+        commonEnglishStarts = WordStarts(englishWords.sortedWords(minimumCount: 200))
+        koreanStarts = WordStarts(koreanWords.sortedWords().compactMap { TwoSetKorean.decompose($0)?.typedText }.sorted())
+    }
+
+    /// How common `word` is in Korean, chat words included.
+    public func koreanCount(_ word: String) -> Double {
+        chatKorean.contains(word) ? max(koreanWords.count(word), thresholds.commonKorean * 100) : koreanWords.count(word)
+    }
+
+    /// The keys as Korean words are listed by: Shift only where it changes the jamo.
+    static func koreanKeys(_ keys: some StringProtocol) -> String {
+        String(keys.map { $0.isUppercase && !"QWERTOP".contains($0) ? Character($0.lowercased()) : $0 })
     }
 
     /// - Parameters:
@@ -142,7 +165,7 @@ public struct Decider: Sendable {
         if fixedEnglish.contains(englishForm) { return verdict(screen == .korean, .installed) }
 
         let english = englishWords.count(englishForm)
-        let koreanCount = koreanWords.count(koreanForm)
+        let koreanCount = koreanCount(koreanForm)
         let broken = koreanForm.contains(where: ManualConversion.isLoneJamo)
         // Shift matters to two-set Korean on seven keys only, so a capital anywhere else
         // was typed for English: DNAdml is DNA의, not 움의.
@@ -163,8 +186,12 @@ public struct Decider: Sendable {
             if inTerminal, screen == .korean, broken, terminalCommands.contains(englishForm) {
                 return verdict(true, .command)
             }
-            // DB, VS, I: Shift does nothing there in Korean mode.
-            if screen == .korean, englishCapital { return verdict(true, .englishCapital) }
+            // DB, VS, I: Shift does nothing there in Korean mode. QR (ㅃㄲ): Shift on every key
+            // and jamo that make nothing is an abbreviation too.
+            if screen == .korean, englishCapital || (keys.count == 2 && piece.allSatisfy(\.isUppercase) && broken
+                                                     && english >= thresholds.knownEnglish) {
+                return verdict(true, .englishCapital)
+            }
             // ㅐㅏ (ok), ㅖㄲ (PR): jamo with a vowel among them are never meant; Korean chat
             // shorthand is consonants (ㅇㅋ) or one vowel twice (ㅠㅠ).
             if screen == .korean, keys.count == 2, koreanForm.allSatisfy(ManualConversion.isLoneJamo),
@@ -186,7 +213,9 @@ public struct Decider: Sendable {
                !(afterDigit && englishForm == "th") {
                 return verdict(true, .shortKorean)
             }
+            // One key alone first on a terminal's line (ㅊ) is no command: left as typed.
             let obvious = screen == .korean && broken && english >= thresholds.veryCommonEnglish
+                && !(keys.count == 1 && inTerminal && previousWasKorean == nil)
             return verdict(obvious, obvious ? .knownWord : .tooShort)
         }
 
@@ -202,7 +231,8 @@ public struct Decider: Sendable {
             && koreanCount < thresholds.commonKorean && margin < thresholds.withWord && previousWasKorean != false
             ? mixedSplit(piece) : nil
         if broken || englishCapital, english < thresholds.commonEnglish, !dictionaryWord,
-           let split = JosaSplitter.candidates(typed: String(piece)).first {
+           let split = JosaSplitter.candidates(typed: String(piece)).first,
+           screen == .english || headCanBeEnglish(split.head, previousWasKorean: previousWasKorean) {
             let evidence = englishEvidence(split.head)
             if evidence == .known { return verdict(true, .particle) }
             // A head that only looks English: a listed word with a Korean word after it
@@ -232,6 +262,13 @@ public struct Decider: Sendable {
             return verdict(true, .mixed)
         }
 
+        // No English word is written without a vowel (spq, sms is SMS): keys that make
+        // whole Korean syllables and no listed English are Korean.
+        if noEnglishVowel(piece, screen: screen, inTerminal: inTerminal, previousWasKorean: previousWasKorean),
+           koreanCount >= thresholds.commonKorean || margin > 0 {
+            return verdict(true, .noVowel)
+        }
+
         switch screen {
         case .english:
             // The screen shows English; is it Korean typed in the wrong mode?
@@ -257,12 +294,19 @@ public struct Decider: Sendable {
             // Inside Korean, a short broken word is a typo more often than rare English: ㄴ지
             // is not swl.
             // Capitals were typed on purpose (MBC), so they are no typo.
-            let rareInKorean = previousWasKorean == true && keys.count <= 4 && english < thresholds.typoGuardEnglish
-                && !englishCapital
+            // First on a line, the same for keys no English list has (ㄱ솓 is no rthe).
+            let rareInKorean = keys.count <= 4 && !englishCapital
+                && (previousWasKorean == true && english < thresholds.typoGuardEnglish
+                    || previousWasKorean == nil && english < thresholds.knownEnglish)
             if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord, !rareInKorean {
                 return verdict(true, .knownWord)
             }
-            if margin < -thresholds.withoutWord, !(rareInKorean && broken) { return verdict(true, .keyPattern) }
+            // Shift on a key it changes (ㄲ, ㅖ) in syllables that all hold: typed for
+            // Korean, the Shift held a moment long (RPthr is 계속).
+            let koreanShift = piece.contains { "QWERTOP".contains($0) } && !broken
+            if margin < -thresholds.withoutWord, !(rareInKorean && broken), !koreanShift || english >= thresholds.knownEnglish {
+                return verdict(true, .keyPattern)
+            }
             return verdict(false, .unclear)
         }
     }
@@ -306,6 +350,14 @@ public struct Decider: Sendable {
         let reading = TwoSetKorean.compose(keys)
         switch screen {
         case .korean:
+            // Starts no Korean word but does an English one: ㅇㄷ냐 (desi…), 챙ㄷ (code…).
+            // Chat shorthand is consonants only (ㅇㅋ), so a vowel key must be among them.
+            if piece.count >= 2, piece.contains(where: { !Self.isConsonantKey($0) }),
+               !koreanStarts.anyWord(startingWith: Self.koreanKeys(piece)),
+               commonEnglishStarts.anyWord(startingWith: form) || fixedEnglish.contains(where: { $0.hasPrefix(form) })
+                || learned.contains(where: { $0.value == .english && $0.key.hasPrefix(form) }) {
+                return true
+            }
             guard reading.contains(where: Self.isVowelJamo) else { return false }
             let lone = reading.filter(ManualConversion.isLoneJamo)
             if Set(lone).count == 1, lone.count == reading.count, "ㅠㅜㅡ".contains(lone.first!) { return false }
@@ -321,6 +373,57 @@ public struct Decider: Sendable {
             guard !settled.isEmpty, !settled.contains(where: ManualConversion.isLoneJamo) else { return false }
             return !englishStarts.anyWord(startingWith: form)
         }
+    }
+
+    /// Keys on an English screen with no English vowel (a e i o u y) that spell whole Korean
+    /// syllables and are no listed English (gk 하, spq 넵): no English word is written so.
+    /// Not with a capital (an acronym), and not first on a terminal's line (a command).
+    private func noEnglishVowel(_ piece: Substring, screen: InputMode, inTerminal: Bool, previousWasKorean: Bool?) -> Bool {
+        let form = piece.lowercased()
+        guard screen == .english, piece.count >= 2, !piece.contains(where: \.isUppercase),
+              !form.contains(where: { "aeiouy".contains($0) }),
+              englishWords.count(form) < thresholds.knownEnglish, !shortEnglish.contains(form),
+              !terminalCommands.contains(form), !(inTerminal && previousWasKorean == nil),
+              let keys = KeyStroke.keys(typed: piece)
+        else { return false }
+        // fb로, cm의: an English word or abbreviation with a particle, which the rules for
+        // those judge.
+        if let split = JosaSplitter.candidates(typed: String(piece)).first,
+           shortEnglish.contains(split.head.lowercased()) || englishEvidence(split.head) == .known {
+            return false
+        }
+        return !TwoSetKorean.compose(keys).contains(where: ManualConversion.isLoneJamo)
+    }
+
+    /// Whether a word left as typed on an English screen (dj, rk) was Korean after all, now
+    /// that the next word was surely Korean: whole syllables that are a common Korean word,
+    /// and no common English word, name or word the person kept English.
+    public func koreanInContext(_ word: String) -> Bool {
+        let form = word.lowercased()
+        guard !word.isEmpty, !word.contains(where: \.isUppercase), learned[form] != .english,
+              !fixedEnglish.contains(form), !shortEnglish.contains(form),
+              englishWords.count(form) < thresholds.commonEnglish,
+              let keys = KeyStroke.keys(typed: word)
+        else { return false }
+        let reading = TwoSetKorean.compose(keys)
+        guard !reading.contains(where: ManualConversion.isLoneJamo) else { return false }
+        let count = koreanCount(reading)
+        if JosaSplitter.particles.contains(reading) { return true }
+        if keys.count <= 2 { return count >= thresholds.commonShortKorean }
+        return count >= thresholds.commonKorean
+            && korean.score(KeyModel.koreanKeys(word)) > english.score(KeyModel.englishKeys(word))
+    }
+
+    /// Whether the part before a particle on a Korean screen may be English: a letter on
+    /// its own is no word (ㄱ으로 is no r으로), and inside Korean a short head must be a
+    /// common word, as a broken word is (ㄱ제를 is no rwp를).
+    private func headCanBeEnglish(_ head: String, previousWasKorean: Bool?) -> Bool {
+        let form = head.lowercased()
+        if learned[form] == .english || fixedEnglish.contains(form) { return true }
+        if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return true }
+        guard head.count >= 2 else { return false }
+        if previousWasKorean != false, head.count <= 4 { return englishWords.count(form) >= thresholds.typoGuardEnglish }
+        return true
     }
 
     /// Where an English word ends and a Korean one starts in keys typed all in English mode:
@@ -339,6 +442,11 @@ public struct Decider: Sendable {
             return tail.count
         }
         return nil
+    }
+
+    /// Keys that type a consonant in two-set Korean.
+    static func isConsonantKey(_ key: Character) -> Bool {
+        !"yuiophjklbnm".contains(Character(key.lowercased()))
     }
 
     static func isVowelJamo(_ character: Character) -> Bool {
@@ -396,10 +504,20 @@ public struct Decider: Sendable {
                 currentIsCapital = capital
             }
             pieces.append(current)
-            // Join back what is no abbreviation: 잠깐 (wkaRks) stays one run.
+            // Join back what is no abbreviation: 잠깐 (wkaRks) stays one run. One capital
+            // consonant inside a word before a vowel key starts a Korean syllable, Shift held
+            // by mistake (dltSms is 잇는, Shift does nothing on S): no abbreviation either. At
+            // the start of a word a capital is a name's (Dick, Claus).
+            func strayShift(at index: Int) -> Bool {
+                guard index > 0, index + 1 < pieces.count, pieces[index].count == 1,
+                      let next = pieces[index + 1].first, next.isLowercase
+                else { return false }
+                return Self.isConsonantKey(pieces[index].first!) && !Self.isConsonantKey(next)
+            }
             var joined: [String] = []
-            for piece in pieces {
-                if let last = joined.last, !isAbbreviation(piece), !isAbbreviation(last) {
+            for (index, piece) in pieces.enumerated() {
+                let stray = strayShift(at: index) || strayShift(at: index - 1)
+                if let last = joined.last, stray || (!isAbbreviation(piece) && !isAbbreviation(last)) {
                     joined[joined.count - 1] += piece
                 } else {
                     joined.append(piece)

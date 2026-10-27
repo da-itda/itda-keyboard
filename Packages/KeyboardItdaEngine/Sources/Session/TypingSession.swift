@@ -155,7 +155,7 @@ public struct TypingSession: Sendable {
     private var nextID = 0
     /// What each pending manual conversion acts on, to learn from once it is done, and
     /// whether the line has the word yet (a word still being typed is not in it).
-    private var pendingManual: [Int: (word: String, trailing: String, inLine: Bool)] = [:]
+    private var pendingManual: [Int: (word: String, trailing: String, inLine: Bool, breaks: [Int], whole: Bool)] = [:]
     private var pendingUndo: [Int: Automatic] = [:]
     public init(decider: Decider? = nil) {
         self.decider = decider
@@ -174,15 +174,21 @@ public struct TypingSession: Sendable {
         switch key {
         case .letter(let character):
             endCheck()
-            if buffer.current.isEmpty { wordAfterClosing = closingBefore }
+            if buffer.current.isEmpty {
+                wordAfterClosing = closingBefore
+                wordIsWhole = !goesOnFromSwitch
+                goesOnFromSwitch = false
+            }
             closingBefore = false
-            buffer.type(character)
+            buffer.type(character, korean: screen == .korean)
         case .boundary(let character), .opener(let character):
             // `(` ends the word before it as a space does.
             endCheck()
+            goesOnFromSwitch = false
             buffer.boundary(character, at: now)
             if let ended = buffer.ended {
-                effects = wordEnded(ended.word, ended.trailing, screen: screen, inTerminal: inTerminal, at: now)
+                effects = wordEnded(ended.word, ended.trailing, breaks: ended.breaks, screen: screen, inTerminal: inTerminal,
+                                    at: now)
             } else {
                 line.type(String(character))
             }
@@ -208,6 +214,9 @@ public struct TypingSession: Sendable {
         line.reset()
         previousWasKorean = nil
         editing = nil
+        lastSwitch = nil
+        leftAlone = nil
+        goesOnFromSwitch = false
         endCheck()
     }
 
@@ -226,23 +235,23 @@ public struct TypingSession: Sendable {
 
     /// The word being typed has ended without a boundary; the line takes what it shows.
     private mutating func commitWord(screen: InputMode?) {
-        if !buffer.current.isEmpty, let screen { line.type(Self.reading(buffer.current, screen)) }
+        if !buffer.current.isEmpty, let screen {
+            line.type(screen == .korean ? buffer.koreanReading : buffer.current)
+            // The keys after it go on the same word on screen: what they make is part of one.
+            goesOnFromSwitch = true
+        }
         buffer.reset()
     }
 
     private mutating func backspace(screen: InputMode?) {
         let before = buffer.current
-        if screen == .english {
-            buffer.backspace()
+        if let screen {
+            // Korean mode takes a jamo, or a syllable once nothing is being composed (WordBuffer).
+            buffer.backspace(korean: screen == .korean)
         } else {
             buffer.reset()
         }
-        if before.isEmpty {
-            line.backspace()
-        } else if screen != .english {
-            // A jamo of the syllable being composed went; the line cannot follow that.
-            line.reset()
-        }
+        if before.isEmpty { line.backspace() }
         // Going back over an automatic conversion, with nothing else typed since.
         guard let last = lastAutomatic,
               typedCount - last.typedCount == backspacesSinceAutomatic + 1,
@@ -271,12 +280,25 @@ public struct TypingSession: Sendable {
 
     // MARK: Automatic conversion
 
-    private mutating func wordEnded(_ word: String, _ trailing: String, screen: InputMode?, inTerminal: Bool,
-                                    at now: Double) -> Effects {
+    private mutating func wordEnded(_ word: String, _ trailing: String, breaks: [Int], screen: InputMode?,
+                                    inTerminal: Bool, at now: Double) -> Effects {
         var effects = Effects()
+        let left = leftAlone
+        leftAlone = nil
+        let shownWord = screen == .korean ? WordBuffer.koreanReading(word, breaks: breaks) : word
         guard automatic, var decider, let screen else {
-            if let screen { line.type(Self.reading(word, screen) + trailing) }
+            if screen != nil { line.type(shownWord + trailing) }
             previousWasKorean = screen.map { $0 == .korean }
+            return effects
+        }
+        // Fixed with Backspace in a way plain composing would not show (가ㄱ, not 각): the
+        // screen is the person's, left as it is; the switch still takes it.
+        if shownWord != Self.reading(word, screen) {
+            line.type(shownWord + trailing)
+            previousWasKorean = screen == .korean
+            effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "고치는 중", margin: 0,
+                                converted: false, word: word, trailing: trailing, shown: shownWord,
+                                result: shownWord + trailing, line: line.text)
             return effects
         }
         if let editing {
@@ -298,17 +320,35 @@ public struct TypingSession: Sendable {
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
                                       previousWasKorean: previousWasKorean, inTerminal: inTerminal,
                                       afterClosing: wordAfterClosing)
-        line.type(Self.reading(word, screen) + trailing)
-        if let plan = verdict.plan { line.replaceBeforeCaret(plan.deleteCount, with: plan.insert) }
         let shown = Self.reading(word, screen)
+        var plan = verdict.plan
+        var reason = verdict.reason.rawValue
+        // Sure of this word as Korean, the word just before, left as English for being short
+        // or unclear, goes with it when it is a Korean word too: dj dkssud is 어 안녕.
+        if let left, let current = plan, screen == .english, current.target == .korean,
+           current.expectedOnScreen == word + trailing, left.typedCount + word.count + 1 == typedCount,
+           left.trailing == " ", decider.koreanInContext(left.word) {
+            let leftKorean = Self.reading(left.word, .korean)
+            plan = ReplacementPlan(deleteCount: left.word.count + 1 + current.deleteCount,
+                                   expectedOnScreen: left.word + " " + current.expectedOnScreen,
+                                   insert: leftKorean + " " + current.insert, target: .korean)
+            reason += "+앞 단어"
+        }
+        line.type(shown + trailing)
+        if let plan { line.replaceBeforeCaret(plan.deleteCount, with: plan.insert) }
         effects.note = Note(screen: screen, keys: word.count, previousWasKorean: previousWasKorean,
-                            reason: verdict.reason.rawValue, margin: verdict.margin, converted: verdict.plan != nil,
+                            reason: reason, margin: verdict.margin, converted: plan != nil,
                             word: word, trailing: trailing, shown: shown,
-                            result: verdict.plan.map { String((shown + trailing).dropLast($0.deleteCount)) + $0.insert }
+                            result: plan.map { String((shown + trailing).dropLast(min($0.deleteCount, shown.count + trailing.count))) + $0.insert }
                                 ?? shown + trailing,
                             line: line.text)
-        previousWasKorean = (verdict.plan?.target ?? screen) == .korean
-        guard let plan = verdict.plan else { return effects }
+        previousWasKorean = (plan?.target ?? screen) == .korean
+        guard let plan else {
+            if screen == .english, [.tooShort, .unclear].contains(verdict.reason) {
+                leftAlone = (word, trailing, typedCount)
+            }
+            return effects
+        }
         let conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
         // Recorded now, not when it is done: a Backspace may come first.
         lastAutomatic = Automatic(id: conversion.id, word: word, trailing: trailing, screen: screen, plan: plan,
@@ -338,17 +378,30 @@ public struct TypingSession: Sendable {
             return effects
         }
         lastAutomatic = nil
+        // The switch again with nothing typed since: the word goes back as it was.
+        if let done = lastSwitch, typedCount == done.typedCount {
+            lastSwitch = nil
+            let back = ReplacementPlan(deleteCount: done.plan.insert.count, expectedOnScreen: done.plan.insert,
+                                       insert: done.plan.expectedOnScreen, target: done.screen)
+            let conversion = makeConversion(.manual, [Choice(screen: done.plan.target, plan: back)], knownScreen: true)
+            pendingManual[conversion.id] = (done.word, done.trailing, done.inLine, done.breaks, done.whole)
+            buffer.reset()
+            effects.conversion = conversion
+            return effects
+        }
         // The word being typed or just ended; else the one a moved caret rests after; else
         // the one before the caret on screen.
-        var target: (word: String, trailing: String, screen: InputMode?, inLine: Bool)?
+        var target: (word: String, trailing: String, screen: InputMode?, inLine: Bool, breaks: [Int])?
+        var whole = true
         if let buffered = buffer.target(now: now, window: switchWindow) {
-            target = (buffered.word, buffered.trailing, nil, !buffered.trailing.isEmpty)
+            target = (buffered.word, buffered.trailing, nil, !buffered.trailing.isEmpty, buffered.breaks)
+            whole = wordIsWhole
         } else if let checked {
-            target = (checked.keys, checked.trailing, checked.screen, inTerminal)
+            target = (checked.keys, checked.trailing, checked.screen, inTerminal, [])
         } else if inTerminal {
-            target = Self.wordEnding(line.beforeCaret, after: line.afterCaret).map { ($0.keys, $0.trailing, $0.screen, true) }
+            target = Self.wordEnding(line.beforeCaret, after: line.afterCaret).map { ($0.keys, $0.trailing, $0.screen, true, []) }
         } else if let text = screenText() {
-            target = Self.wordEnding(text.before, after: text.after).map { ($0.keys, $0.trailing, $0.screen, false) }
+            target = Self.wordEnding(text.before, after: text.after).map { ($0.keys, $0.trailing, $0.screen, false, []) }
         }
         endCheck()
         buffer.reset()
@@ -358,13 +411,36 @@ public struct TypingSession: Sendable {
         }
         let choices = [InputMode.english, .korean].compactMap { mode -> Choice? in
             if let only = target.screen, only != mode { return nil }
-            return ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode)
+            return Self.manualPlan(word: target.word, trailing: target.trailing, screen: mode, breaks: target.breaks)
                 .map { Choice(screen: mode, plan: $0) }
         }
         let conversion = makeConversion(.manual, choices, knownScreen: target.screen != nil)
-        pendingManual[conversion.id] = (target.word, target.trailing, target.inLine)
+        pendingManual[conversion.id] = (target.word, target.trailing, target.inLine, target.breaks, whole)
         effects.conversion = conversion
         return effects
+    }
+
+    /// How a Korean screen shows `piece`, the letters `word` ends with.
+    static func koreanPiece(_ word: String, piece: Substring, breaks: [Int]) -> String {
+        let start = word.count - piece.count
+        return WordBuffer.koreanReading(String(piece), breaks: breaks.filter { $0 > start }.map { $0 - start })
+    }
+
+    /// The switch's plan, with the Korean reading as the screen has it after Backspace
+    /// (가ㄱ is two characters to delete, 각 one).
+    static func manualPlan(word: String, trailing: String, screen: InputMode, breaks: [Int]) -> ReplacementPlan? {
+        guard let plan = ManualConversion.plan(word: word, trailing: trailing, screen: screen) else { return nil }
+        guard screen == .korean, !breaks.isEmpty,
+              let (piece, moved) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+              let keys = KeyStroke.keys(typed: piece)
+        else { return plan }
+        // The piece ends the word, before any separators moved to the trailing text.
+        let end = word.count - (moved.count - trailing.count), start = end - piece.count
+        let shown = WordBuffer.koreanReading(String(piece), breaks: breaks.filter { $0 > start && $0 < end }.map { $0 - start })
+        let extra = shown.count - TwoSetKorean.compose(keys).count
+        guard extra != 0 else { return plan }
+        return ReplacementPlan(deleteCount: plan.deleteCount + extra, expectedOnScreen: shown + moved,
+                               insert: plan.insert, target: plan.target)
     }
 
     /// The app carried out `conversion` (`carried` is the choice made) or gave it up (nil).
@@ -391,11 +467,18 @@ public struct TypingSession: Sendable {
             previousWasKorean = last.screen == .korean
         case .manual:
             guard let target = pendingManual.removeValue(forKey: conversion.id), let carried else { return effects }
-            if target.inLine {
+            // The word being typed, flipped whole: the keys after it go on with it (SSH, then
+            // eh, is SSH도; ㅔ flipped to p, then ro, is pro).
+            let continues = !target.inLine && Self.flipsWhole(word: target.word, plan: carried.plan, screen: carried.screen)
+            if continues {
+                buffer.restart(with: target.word)
+            } else if target.inLine {
                 line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
             } else {
                 line.type(carried.plan.insert)
             }
+            lastSwitch = (carried.plan, carried.screen, target.word, target.trailing, target.inLine, target.breaks,
+                          target.whole, typedCount)
             previousWasKorean = carried.plan.target == .korean
             guard let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan)
             else { return effects }
@@ -409,8 +492,15 @@ public struct TypingSession: Sendable {
                 return effects
             }
             // Fixed by hand once, done automatically from now on, if the fix makes a word:
-            // switching aside to ㅁ냥ㄷ or 한번 to gksqjs teaches nothing.
-            let taught = makesAWord(lesson.keys, meant: lesson.meant, insert: carried.plan.insert)
+            // switching aside to ㅁ냥ㄷ or 한번 to gksqjs teaches nothing. Nor does a key or
+            // part of a word (ㅔ for the p of pro), and a word common the other way (ro is 개)
+            // is learned the second time it is switched.
+            var taught = target.whole && lesson.keys.count >= 2
+                && makesAWord(lesson.keys, meant: lesson.meant, insert: carried.plan.insert)
+            if taught, isCommon(lesson.keys, convertedTo: carried.screen) {
+                switchedOnce[lesson.keys, default: 0] += 1
+                taught = switchedOnce[lesson.keys]! >= 2
+            }
             lastManual = (lesson.keys, learned[lesson.keys], typedCount, taught)
             if taught { effects.learned.append(learn(lesson.keys, meant: lesson.meant)) }
         }
@@ -426,6 +516,10 @@ public struct TypingSession: Sendable {
     public func learnedNotWorthKeeping() -> [String] {
         learned.compactMap { keys, meant in
             let insert = meant == .korean ? Self.reading(keys, .korean) : keys
+            // A key on its own (ㅠ kept as b), or two keys that are a common Korean word kept
+            // English (개 as ro): parts of words switched on the way.
+            if keys.count < 2 { return keys }
+            if meant == .english, keys.count <= 2, isCommon(keys, convertedTo: .korean) { return keys }
             return makesAWord(keys, meant: meant, insert: insert) ? nil : keys
         }
     }
@@ -446,6 +540,28 @@ public struct TypingSession: Sendable {
 
     /// Undos per word since launch.
     private var undoneOnce: [String: Int] = [:]
+    /// Switches by hand per word since launch, for words common the other way.
+    private var switchedOnce: [String: Int] = [:]
+    /// The last switch by hand, for the switch again to take back: what it did, the mode the
+    /// word was in, the word, and the key count when it was done.
+    private var lastSwitch: (plan: ReplacementPlan, screen: InputMode, word: String, trailing: String, inLine: Bool,
+                             breaks: [Int], whole: Bool, typedCount: Int)?
+    /// The word typed from its start: not keys that went on from a switch of input source.
+    private var wordIsWhole = true
+    /// The input source was switched in the middle of a word: the next keys go on with it.
+    private var goesOnFromSwitch = false
+    /// The last word, left as typed on an English screen for being short or unclear, and the
+    /// key count when it ended: the next word may show it was Korean.
+    private var leftAlone: (word: String, trailing: String, typedCount: Int)?
+
+    /// Whether `plan` turned all of `word` (shown in `screen` mode) into the other language,
+    /// so the word now reads as its keys in the plan's target mode.
+    static func flipsWhole(word: String, plan: ReplacementPlan, screen: InputMode) -> Bool {
+        guard plan.target != screen, let (piece, moved) = ManualConversion.convertiblePiece(of: word, trailing: ""),
+              moved.isEmpty, let keys = KeyStroke.keys(typed: piece)
+        else { return false }
+        return plan.insert == (plan.target == .english ? String(piece) : TwoSetKorean.compose(keys))
+    }
 
     /// Whether what the app had made of `keys` is a common word in that language.
     private func isCommon(_ keys: String, convertedTo mode: InputMode) -> Bool {
@@ -493,19 +609,21 @@ public struct TypingSession: Sendable {
         guard previewEnabled, automatic, editing == nil, checked == nil, current.count >= 3, var decider,
               let screen,
               let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
-              let keys = KeyStroke.keys(typed: piece)
+              KeyStroke.keys(typed: piece) != nil
         else { previewRun = 0; mistypedRun = 0; return nil }
         decider.learned = learned
         let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
                                       previousWasKorean: previousWasKorean, inTerminal: inTerminal)
-        let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        let onScreen = screen == .english ? String(piece) : Self.koreanPiece(current, piece: piece, breaks: buffer.breaks)
         // A terminal draws the syllable being composed apart from its text: two columns.
         let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
         let anchor: Label.Anchor = inTerminal
             ? .terminal(before: line.beforeCaret + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
                         after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
             : .caret
-        previewRun = verdict.plan == nil ? 0 : previewRun + 1
+        // Fixed with Backspace into what composing alone would not show: the space leaves it.
+        let edited = screen == .korean && buffer.koreanReading != Self.reading(current, .korean)
+        previewRun = verdict.plan == nil || edited ? 0 : previewRun + 1
         mistypedRun = decider.looksMistyped(word: current, screen: screen) ? mistypedRun + 1 : 0
         if let plan = verdict.plan, previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) {
             // What the space will make of it: the part the plan keeps, then what it types.
@@ -528,10 +646,10 @@ public struct TypingSession: Sendable {
     /// make of it (a particle stays Korean). Nil for a word with nothing to read.
     private func liveReading(_ current: String, screen: InputMode, inTerminal: Bool) -> Label? {
         guard !current.isEmpty, let (piece, _) = ManualConversion.convertiblePiece(of: current, trailing: ""),
-              let keys = KeyStroke.keys(typed: piece),
+              KeyStroke.keys(typed: piece) != nil,
               let plan = ManualConversion.plan(word: current, trailing: "", screen: screen)
         else { return nil }
-        let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        let onScreen = screen == .english ? String(piece) : Self.koreanPiece(current, piece: piece, breaks: buffer.breaks)
         let other = String(onScreen.dropLast(plan.deleteCount)) + plan.insert
         let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
         let anchor: Label.Anchor = inTerminal
