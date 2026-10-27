@@ -154,7 +154,46 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
         mixedFirst.add(firstInsert == token + " ", count, "\(token)/\(typed) → \(firstInsert ?? "그대로") \(first.reason.rawValue)")
     }
 
+    // The preview runs the verdict on every prefix while a word is typed: a word typed
+    // in the right mode must not show one on the way.
+    var previewKo = Tally(), previewEn = Tally(), earlyKo = Tally(), earlyEn = Tally()
+    let previewMinimum = Int(ProcessInfo.processInfo.environment["PREVIEW_MIN"] ?? "") ?? 3
+    let previewKnownAtOnce = ProcessInfo.processInfo.environment["PREVIEW_KNOWN"] == "1"
+    let previewRun = Int(ProcessInfo.processInfo.environment["PREVIEW_RUN"] ?? "") ?? 1
+    /// The first prefix length at which the preview shows: `previewRun` prefixes in a row
+    /// with a plan, the shortest at least `previewMinimum` keys.
+    func previewAt(_ typed: String, _ screen: InputMode, _ previous: Bool?) -> Int? {
+        var run = 0
+        for length in stride(from: previewMinimum, through: typed.count, by: 1) {
+            let verdict = decider.verdict(word: String(typed.prefix(length)), trailing: " ", screen: screen, previousWasKorean: previous)
+            run = verdict.plan == nil ? 0 : run + 1
+            if run >= previewRun { return length }
+            // A listed word in the other reading shows at once.
+            if verdict.plan != nil, previewKnownAtOnce, verdict.reason == .knownWord, length >= 5 { return length }
+        }
+        return nil
+    }
+    for (word, count) in try readCounts(raw.appendingPathComponent("ko/eojeol_eval.tsv")) where !markupWords.contains(word) {
+        guard let typed = TwoSetKorean.decompose(word)?.typedText else { continue }
+        let shown = previewAt(typed, .korean, true)
+        previewKo.add(shown == nil, count, "\(word) → \(shown.map { String(typed.prefix($0)) } ?? "")")
+        // Typed in English mode by mistake: shown before the last key, the useful case.
+        if typed.count > 3, let at = previewAt(typed, .english, true) { earlyKo.add(at < typed.count, count, word) }
+    }
+    for (word, count) in englishWordsToTest {
+        let shown = previewAt(word, .english, false)
+        previewEn.add(shown == nil, count, "\(word) → \(shown.map { String(word.prefix($0)) } ?? "")")
+        if word.count > 3, let at = previewAt(word, .korean, false) { earlyEn.add(at < word.count, count, word) }
+    }
+
     if verbose {
+        print("한글 상태로 바르게 치는 중 미리보기가 잘못 뜸 \(pct(100 - previewKo.rate))")
+        print("영문 상태로 바르게 치는 중 미리보기가 잘못 뜸 \(pct(100 - previewEn.rate))")
+        print("잘못 친 단어에서 마지막 키 전에 미리보기 뜸 한 \(pct(earlyKo.rate)) 영 \(pct(earlyEn.rate))")
+        for (title, tally) in [("미리보기 잘못 뜬 한국어", previewKo), ("미리보기 잘못 뜬 영어", previewEn)] {
+            print("-- \(title)")
+            for miss in tally.misses.sorted(by: { $0.1 > $1.1 }).prefix(15) { print("   \(miss.0)  ×\(Int(miss.1))") }
+        }
         print("한국어를 영문 상태로 침 → 복원     \(pct(restoreKo.rate))  (어절 \(Int(restoreKo.total)))")
         print("한국어를 한글 상태로 침 → 잘못 바꿈 \(pct(100 - keepKo.rate))")
         print("영어를 한글 상태로 침 → 복원       \(pct(restoreEn.rate))  (\(oov ? "처음 보는 영어 단어 \(Int(restoreEn.total))개, 단어당 1" : "영어 단어 빈도 가중"))")

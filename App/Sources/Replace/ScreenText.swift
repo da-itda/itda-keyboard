@@ -60,6 +60,51 @@ enum ScreenText {
         return String(decoding: utf16[(selection.location - length)..<selection.location], as: UTF16.self)
     }
 
+    /// Where the caret is, in global top-left coordinates, nil when the field does not say.
+    /// Only the position is read.
+    static func caretRect() -> CGRect? {
+        guard let focused = focusedElement(),
+              let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(rangeRef) == AXValueGetTypeID()
+        else { return nil }
+        var selection = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selection) else { return nil }
+        // An empty range has no box in many fields; the character before it does.
+        let ranges = [CFRange(location: selection.location, length: 0),
+                      CFRange(location: selection.location - 1, length: 1)]
+        for var range in ranges where range.location >= 0 {
+            guard let rangeValue = AXValueCreate(.cfRange, &range) else { continue }
+            var result: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(
+                focused, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &result) == .success,
+                  let result, CFGetTypeID(result) == AXValueGetTypeID()
+            else { continue }
+            var rect = CGRect.zero
+            guard AXValueGetValue(result as! AXValue, .cgRect, &rect), rect.height > 0 else { continue }
+            if range.length == 1 { rect = CGRect(x: rect.maxX, y: rect.minY, width: 0, height: rect.height) }
+            return rect
+        }
+        return nil
+    }
+
+    /// The frontmost app's focused window, in global top-left coordinates.
+    static func focusedWindowFrame() -> CGRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        guard let window = attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(window) == AXUIElementGetTypeID(),
+              let position = attribute(window as! AXUIElement, kAXPositionAttribute),
+              let size = attribute(window as! AXUIElement, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
+
     /// Asked of the frontmost app rather than system-wide: the system-wide element failed
     /// with kAXErrorCannotComplete in Sublime Text where the app's own answered.
     private static func focusedElement() -> AXUIElement? {

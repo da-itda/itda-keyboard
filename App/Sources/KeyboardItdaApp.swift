@@ -11,6 +11,11 @@ enum Entry {
         if CommandLine.arguments.contains("--probe") { return Probe.run() }
         if CommandLine.arguments.contains("--probe-switch") { return SwitchProbe.run() }
         if CommandLine.arguments.contains("--probe-inject") { return InjectProbe.run() }
+        if CommandLine.arguments.contains("--probe-caret") {
+            let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+            print("\(app) caret \(ScreenText.caretRect().map { "\($0)" } ?? "없음") window \(ScreenText.focusedWindowFrame().map { "\($0)" } ?? "없음")")
+            return
+        }
         #endif
         KeyboardItdaApp.main()
     }
@@ -45,6 +50,7 @@ private struct MenuContent: View {
     var body: some View {
         Text(status)
         Text("입력 소스: \(model.sourceName)")
+        if model.inExcludedApp { Text("지금 앱에서는 꺼짐 (원격 데스크톱·가상 머신)") }
         if let record = model.lastRecord {
             Text("마지막: \(record.kind) \(record.result.rawValue) · \(record.direction) · \(String(format: "%.0f", record.replaceMs))ms")
             Text("화면 확인: 변환 전 \(record.screenCheck.rawValue) · 변환 후 \(record.resultCheck.rawValue)")
@@ -63,6 +69,7 @@ private struct MenuContent: View {
             Button("입력 모니터링 권한 열기…") { Permissions.openInputMonitoringSettings() }
         }
         Toggle("자동 변환", isOn: $model.automatic)
+        Toggle("입력 중 미리보기 (커서 옆)", isOn: $model.showsPreview)
         Toggle("일시정지 (⌃⌥⌘P)", isOn: Binding(get: { model.isPaused }, set: { _ in model.togglePause() }))
         Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)
         Picker("입력 소스 전환 방식", selection: $model.switchMethod) {

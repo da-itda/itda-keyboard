@@ -76,6 +76,66 @@ enum Probe {
 
     struct Stop: Error { let reason: String }
 
+    /// `--via-app --preview`: the installed app's label by the caret while a word is typed,
+    /// no space. Whether it is on screen is read from the window list; a screenshot of each
+    /// case goes to App/.build/probe for a look at the text.
+    private static let previewCases: [(name: String, startIn: InputMode, typed: String, shows: Bool)] = [
+        ("한글 상태로 claude가", .korean, "clauderk", true),
+        ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", true),
+        ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", false),
+        ("영문 상태로 바르게 hello", .english, "hello", false),
+    ]
+
+    @MainActor
+    private static func runPreview(sources: InputSources) async -> Bool {
+        var failures = 0
+        do {
+            for (index, testCase) in previewCases.enumerated() {
+                sources.select(.english)
+                try await pause(80)
+                try await clear()
+                sources.select(testCase.startIn)
+                try await pause(150)
+                try await type(testCase.typed)
+                try await pause(400)
+                let label = previewLabelFrame()
+                let shot = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+                    .appendingPathComponent("../probe/preview-\(index).png").standardized.path
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", shot]
+                try? capture.run()
+                capture.waitUntilExit()
+                let passed = (label != nil) == testCase.shows
+                if !passed { failures += 1 }
+                print("\(testCase.name)\t\(passed ? "통과" : "실패")\t표시 \(label.map { "\($0)" } ?? "없음") (기대: \(testCase.shows ? "표시" : "없음"))\t\(shot)")
+                // A space would convert it; clear instead.
+                try await clear()
+            }
+        } catch let stop as Stop {
+            print("중단: \(stop.reason)")
+            failures += 1
+        } catch {
+            failures += 1
+        }
+        sources.restoreStartup()
+        print(failures == 0 ? "모두 통과" : "실패 \(failures)건")
+        return failures == 0
+    }
+
+    /// The installed app's small on-screen window, if any.
+    private static func previewLabelFrame() -> CGRect? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        for window in windows where window[kCGWindowOwnerName as String] as? String == "keyboard-itda" {
+            guard let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                  let height = bounds["Height"], height < 60, height > 10
+            else { continue }
+            return CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: height)
+        }
+        return nil
+    }
+
     /// `--terminal`: the same cases at a bare zsh prompt in Terminal.app, the path a
     /// terminal takes (no Accessibility check, mode from TIS). Comparisons drop trailing
     /// spaces, which a terminal line does not keep apart from the empty rest of the line.
@@ -132,6 +192,7 @@ enum Probe {
         let converter = Converter(inputSources: sources)
         var failures = 0
         print("case\tresult\tscreen\tsource\tafter\tscreen_check\ttotal_ms")
+        if CommandLine.arguments.contains("--preview") { return await runPreview(sources: sources) }
         do {
             // A terminal has no screen check, so a wrong buffer is not caught there.
             let automatic = CommandLine.arguments.contains("--auto")

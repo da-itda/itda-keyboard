@@ -59,3 +59,32 @@ enum ConversionLog {
         }
     }
 }
+
+/// One line per word ended at a boundary in ~/Library/Logs/keyboard-itda/decisions-v1.tsv:
+/// why it was or was not converted, so a word the person reports as missed can be traced
+/// to a rule. The key count, never the keys (spec 13).
+enum DecisionLog {
+    static let file = ConversionLog.folder.appendingPathComponent("decisions-v1.tsv")
+    static let header = "time\tapp\tscreen\tkeys\tprevious\treason\tmargin\tconverted"
+    private static let queue = DispatchQueue(label: "com.keyboarditda.mac.decisions", qos: .utility)
+
+    static func append(app: String, screen: String, keys: Int, previous: String, reason: String,
+                       margin: Double, converted: Bool) {
+        let line = [ISO8601DateFormatter().string(from: Date()), app, screen, String(keys), previous, reason,
+                    String(format: "%.2f", margin), converted ? "예" : "아니오"].joined(separator: "\t")
+        queue.async {
+            do {
+                try FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try (header + "\n").write(to: file, atomically: true, encoding: .utf8)
+                }
+                let handle = try FileHandle(forWritingTo: file)
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data((line + "\n").utf8))
+            } catch {
+                // A log that cannot be written must never stop typing.
+            }
+        }
+    }
+}

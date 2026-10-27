@@ -22,8 +22,17 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: ConversionRecord?
     @Published private(set) var packLoaded = false
     @Published private(set) var learnedCount = 0
+    /// The frontmost app is a remote desktop or a virtual machine: nothing is converted.
+    @Published private(set) var inExcludedApp = false
     @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
         didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
+    }
+    /// The label by the caret showing what the word being typed will become.
+    @Published var showsPreview = UserDefaults.standard.object(forKey: "showsPreview") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(showsPreview, forKey: "showsPreview")
+            if !showsPreview { preview.hide() }
+        }
     }
     @Published var checkScreen = true {
         didSet { converter.checkScreen = checkScreen }
@@ -40,6 +49,10 @@ final class AppModel: ObservableObject {
     private let monitor = KeyMonitor()
     private lazy var converter = Converter(inputSources: inputSources)
     private var permissionTimer: Timer?
+    private lazy var preview = PreviewPanel()
+    /// The word the preview last saw, and how many of its prefixes in a row would convert.
+    private var previewWord = ""
+    private var previewRun = 0
     private var decider: Decider?
     private var learned = LearnedWords.load()
     /// The language of the last word, for the particle rule; nil after a change of app.
@@ -62,6 +75,10 @@ final class AppModel: ObservableObject {
         monitor.onConvert = { [weak self] triggeredAt in self?.switchPressed(at: triggeredAt) }
         monitor.onWordEnded = { [weak self] word, trailing in self?.wordEnded(word, trailing) ?? false }
         monitor.onContextLost = { [weak self] in self?.previousWasKorean = nil }
+        // After the key has gone on to the app.
+        monitor.onWordChanged = { [weak self] current in
+            DispatchQueue.main.async { self?.wordChanged(current) }
+        }
         monitor.onReset = { [weak self] in self?.resetAll() }
         monitor.onTogglePause = { [weak self] in self?.togglePause() }
         inputSources.onChange = { [weak self] in self?.refreshSource() }
@@ -71,9 +88,11 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 self?.monitor.resetBuffer()
                 self?.previousWasKorean = nil
+                self?.refreshExcluded()
             }
         }
         learnedCount = learned.entries.count
+        refreshExcluded()
         loadLanguagePack()
         refreshSource()
         refreshPermissions()
@@ -129,6 +148,10 @@ final class AppModel: ObservableObject {
         decider.learned = learned.entries
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
                                       previousWasKorean: previousWasKorean)
+        DecisionLog.append(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
+                           screen: screen == .korean ? "한" : "영", keys: word.count,
+                           previous: previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
+                           reason: verdict.reason.rawValue, margin: verdict.margin, converted: verdict.plan != nil)
         previousWasKorean = (verdict.plan?.target ?? screen) == .korean
         guard let plan = verdict.plan else { return false }
 
@@ -151,6 +174,42 @@ final class AppModel: ObservableObject {
                               })
         }
         return true
+    }
+
+    private func refreshExcluded() {
+        let excluded = ExcludedApps.frontmostIsExcluded
+        monitor.isExcluded = excluded
+        inExcludedApp = excluded
+    }
+
+    // MARK: Preview
+
+    /// Shows what the word being typed becomes at the next space, if anything.
+    ///
+    /// A word cut short often reads oddly (있다 on its way is 있ㄷ), so the preview waits
+    /// for three prefixes in a row, from three keys, that would all be converted, or for
+    /// five keys whose other reading is a listed word (치명ㄷ is claude). Words typed in the
+    /// right mode then show one 0.06% of the time; 7 in 10 typed in the wrong mode show it
+    /// before their last key (`langpack eval`, PREVIEW_RUN=3 PREVIEW_KNOWN=1, 2026-10-27).
+    private func wordChanged(_ current: String) {
+        let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
+        previewWord = current
+        if !grew { previewRun = 0 }
+        guard showsPreview, automatic, !isPaused, current.count >= 3, var decider,
+              let screen = inputSources.currentMode,
+              let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
+              let keys = KeyStroke.keys(typed: piece)
+        else { previewRun = 0; return preview.hide() }
+        decider.learned = learned.entries
+        let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
+                                      previousWasKorean: previousWasKorean)
+        guard let plan = verdict.plan else { previewRun = 0; return preview.hide() }
+        previewRun += 1
+        guard previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) else { return preview.hide() }
+        // What the piece will read: the part the plan keeps, then what it types.
+        let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
+        preview.show(result, in: plan.target)
     }
 
     // MARK: The switch

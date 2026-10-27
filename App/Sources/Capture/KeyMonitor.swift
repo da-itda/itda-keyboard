@@ -16,6 +16,8 @@ final class KeyMonitor {
     nonisolated static let injectedMarker: Int64 = 0x4B49_5444
 
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
+    /// The word being typed changed (empty when it ended or was dropped); for the preview.
+    var onWordChanged: ((_ current: String) -> Void)?
     /// A space or punctuation ended a word. Return true to hold the keys that follow
     /// until `releaseHeld()`: the word is about to be replaced.
     var onWordEnded: ((_ word: String, _ trailing: String) -> Bool)?
@@ -24,6 +26,8 @@ final class KeyMonitor {
     var onContextLost: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var isPaused = false
+    /// The frontmost app is one keyboard-itda stays out of (ExcludedApps).
+    var isExcluded = false
     /// The input source the word is being typed in; Backspace means one key only in
     /// English mode.
     var screenMode: () -> InputMode? = { nil }
@@ -66,6 +70,7 @@ final class KeyMonitor {
 
     func resetBuffer() {
         buffer.reset()
+        onWordChanged?("")
     }
 
     /// Sends the keys held during a replacement, in the order they were typed. They come
@@ -99,6 +104,7 @@ final class KeyMonitor {
             return pass
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             buffer.reset()
+            onWordChanged?("")
             onContextLost?()
             return pass
         case .flagsChanged:
@@ -126,13 +132,14 @@ final class KeyMonitor {
             if keyCode == kVK_ANSI_P { onTogglePause?(); return nil }
         }
 
-        if isPaused || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
+        if isPaused || isExcluded || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
             || flags.contains(.maskAlphaShift) {
             buffer.reset()
             // ⌃Space switches the input source: a new word starts, but the sentence goes on,
             // and the word before still tells whether a particle may follow (ghostty가).
             let switchesSource = keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand)
             if !switchesSource { onContextLost?() }
+            onWordChanged?("")
             return pass
         }
 
@@ -152,6 +159,7 @@ final class KeyMonitor {
             buffer.reset()
             onContextLost?()
         }
+        onWordChanged?(buffer.current)
         return pass
     }
 
@@ -168,7 +176,7 @@ final class KeyMonitor {
             keyPressedWithRightCommand = false
         } else if let downAt = rightCommandDownAt {
             rightCommandDownAt = nil
-            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused {
+            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused, !isExcluded {
                 // Act after the tap has handed this event back.
                 DispatchQueue.main.async { [weak self] in self?.onConvert?(now) }
             }
