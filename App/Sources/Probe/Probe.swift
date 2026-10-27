@@ -94,11 +94,18 @@ enum Probe {
     /// (no space), or after the caret is taken back to a word. The label's text is read
     /// from the app through Accessibility; `--shots` also saves a screenshot of each case
     /// to App/.build/probe.
-    private static let previewCases: [(name: String, startIn: InputMode, typed: String, label: String?)] = [
+    private static var always: Bool {
+        UserDefaults(suiteName: "com.keyboarditda.mac")?.bool(forKey: "previewAlways") == true
+    }
+
+    private static var previewCases: [(name: String, startIn: InputMode, typed: String, label: String?)] { [
         ("한글 상태로 claude가", .korean, "clauderk", "claude가"),
+        // With 항상 on (Settings), the first key already shows: ㅔ → p; a terminal finds it
+        // from where the line started before.
+        ("첫 키 (항상 모드)", .korean, "p", always ? "p" : nil),
         ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", "안녕하세요"),
-        ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", nil),
-        ("영문 상태로 바르게 hello", .english, "hello", nil),
+        ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", always ? "dkssudgktpdy" : nil),
+        ("영문 상태로 바르게 hello", .english, "hello", always ? "ㅗ디ㅣㅐ" : nil),
         // Typed in the wrong mode, not sure enough to convert yet: the other reading, ⌘.
         ("한글 상태로 hell", .korean, "hell", "hell"),
         // The caret taken back to a word: what the switch would make of it.
@@ -108,7 +115,7 @@ enum Probe {
         // and the caret taken back over the brackets to the word, which converted at the
         // bracket: the label offers the other reading back.
         ("괄호 너머로 되돌아가기", .korean, "ghostty(claude code)" + String(repeating: "◀", count: 13), "홴ㅅ쇼"),
-    ]
+    ] }
 
     @MainActor
     private static func runPreview(sources: InputSources) async -> Bool {

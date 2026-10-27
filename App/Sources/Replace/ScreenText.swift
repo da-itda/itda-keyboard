@@ -143,7 +143,7 @@ enum ScreenText {
     ///   - pendingColumns: columns typed after `before` that the screen does not show yet
     ///     (a composing syllable is drawn apart from the text).
     static func terminalCaret(before: String, after: String = "", pendingColumns: Int) -> CGRect? {
-        guard before.count >= 2, let focused = focusedElement(),
+        guard let focused = focusedElement(),
               let text = attribute(focused, kAXValueAttribute) as? String,
               let position = attribute(focused, kAXPositionAttribute),
               let size = attribute(focused, kAXSizeAttribute),
@@ -168,6 +168,14 @@ enum ScreenText {
         } else {
             return nil  // more rows than fit: a whole scrollback (Terminal.app)
         }
+        let field = CGRect(origin: origin, size: extent)
+        // The first key or two of a line leave nothing to look for: count from where this
+        // field's line started last time (Claude Code's input starts in the same place).
+        if before.count < 2 {
+            guard after.isEmpty, let start = lineStart.withLock({ $0 }), start.field == field else { return nil }
+            return CGRect(x: start.point.x + CGFloat(columns(before) + pendingColumns) * cell.width,
+                          y: start.point.y, width: 0, height: cell.height)
+        }
         let following = String(after.prefix(8))
         func follows(_ rest: Substring) -> Bool {
             if following.isEmpty { return rest.allSatisfy { $0.isWhitespace || "│┃|▌█▏".contains($0) } }
@@ -187,9 +195,14 @@ enum ScreenText {
                         let caret = CGRect(x: origin.x + CGFloat(column) * cell.width,
                                            y: origin.y + CGFloat(index) * cell.height, width: 0, height: cell.height)
                         // A cell size from another window can put it past the edge: not trusted.
-                        guard CGRect(origin: origin, size: extent).insetBy(dx: -20, dy: -20)
-                            .contains(CGPoint(x: caret.minX, y: caret.midY))
+                        guard field.insetBy(dx: -20, dy: -20).contains(CGPoint(x: caret.minX, y: caret.midY))
                         else { return nil }
+                        if after.isEmpty {
+                            let startX = caret.minX - CGFloat(columns(before) + pendingColumns) * cell.width
+                            if startX >= field.minX - 1 {
+                                lineStart.withLock { $0 = (field, CGPoint(x: startX, y: caret.minY)) }
+                            }
+                        }
                         return caret
                     }
                     upper = row.index(before: match.upperBound)
@@ -199,6 +212,9 @@ enum ScreenText {
         }
         return nil
     }
+
+    /// Where the line being typed started, in the field it was found in.
+    private static let lineStart = OSAllocatedUnfairLock<(field: CGRect, point: CGPoint)?>(initialState: nil)
 
     /// The terminal cell size last measured from a full grid.
     private static let measuredCell = OSAllocatedUnfairLock<CGSize?>(initialState: nil)
