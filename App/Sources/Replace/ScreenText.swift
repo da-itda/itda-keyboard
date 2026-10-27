@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// Reads the few characters before the caret through Accessibility, to see which reading
 /// of the word is on screen before anything is deleted (spec 6.2 step 2). Only the expected
@@ -93,7 +94,8 @@ enum ScreenText {
     /// wide characters taking two columns. The last row holding `typed` is taken, as the
     /// input line sits below anything printed before it.
     /// - Parameters:
-    ///   - typed: the end of the word as the screen shows it, at least two characters.
+    ///   - typed: what the line shows of the words typed on it, ending with the word being
+    ///     typed; at least two characters.
     ///   - pendingColumns: columns typed after it that the screen does not show yet (a
     ///     composing syllable is drawn apart from the text).
     static func terminalCaret(after typed: String, pendingColumns: Int) -> CGRect? {
@@ -108,25 +110,41 @@ enum ScreenText {
               AXValueGetValue(size as! AXValue, .cgSize, &extent)
         else { return nil }
         let rows = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let gridColumns = rows.map { columns($0) }.max() ?? 0
-        // Only a full grid can be measured; Terminal.app reports its whole scrollback.
-        guard gridColumns > 0, rows.count > 1, extent.height / CGFloat(rows.count) < 80 else { return nil }
-        let cellWidth = extent.width / CGFloat(gridColumns)
-        let cellHeight = extent.height / CGFloat(rows.count)
-        // Ghostty reports a key some time after drawing it, so the last keys may be missing.
-        var needle = Substring(typed), pending = pendingColumns
-        while needle.count >= 2 {
+        let widths = rows.map { columns($0) }
+        // A full-screen program (Claude Code) fills the grid and every row comes padded to
+        // its width: that measures the cells. A shell's screen comes only down to its last
+        // line, unpadded; then the size measured before is used, or a usual one.
+        let cell: CGSize
+        if rows.count >= 5, let width = widths.first, width > 0, widths.allSatisfy({ $0 == width }),
+           extent.height / CGFloat(rows.count) < 80 {
+            cell = CGSize(width: extent.width / CGFloat(width), height: extent.height / CGFloat(rows.count))
+            measuredCell.withLock { $0 = cell }
+        } else if CGFloat(rows.count) * 12 <= extent.height {
+            cell = measuredCell.withLock { $0 } ?? CGSize(width: 9, height: 18)
+        } else {
+            return nil  // more rows than fit: a whole scrollback (Terminal.app)
+        }
+        let cellWidth = cell.width
+        let cellHeight = cell.height
+        // Ghostty reports text up to a second after drawing it, so the end of what was typed
+        // may be missing: drop it from the end until the rest is found, and count the
+        // dropped part as columns after it. The last 16 characters are what is looked for.
+        var known = Substring(typed), pending = pendingColumns
+        while known.count >= 2, typed.count - known.count <= 40 {
+            let needle = known.suffix(16)
             for (index, row) in rows.enumerated().reversed() {
                 guard let match = row.range(of: needle, options: .backwards) else { continue }
                 let column = columns(row[..<match.upperBound]) + pending
                 return CGRect(x: origin.x + CGFloat(column) * cellWidth, y: origin.y + CGFloat(index) * cellHeight,
                               width: 0, height: cellHeight)
             }
-            pending += columns(String(needle.removeLast()))
-            if needle.count < typed.count - 2 { break }
+            pending += columns(String(known.removeLast()))
         }
         return nil
     }
+
+    /// The terminal cell size last measured from a full grid.
+    private static let measuredCell = OSAllocatedUnfairLock<CGSize?>(initialState: nil)
 
     /// Terminal columns: Hangul and other East Asian wide characters take two.
     private static func columns<S: StringProtocol>(_ text: S) -> Int {

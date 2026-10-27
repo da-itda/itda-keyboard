@@ -60,18 +60,29 @@ final class PreviewPanel {
         generation += 1
         let mine = generation
         let terminal = ScreenText.frontmostIsTerminal
-        lookup.async { [weak self] in
-            // A terminal's caret is not reported (or is wherever a full-screen program left
-            // the cursor), so it is found from the text just typed.
-            let caret = terminal
-                ? ScreenText.terminalCaret(after: shown, pendingColumns: pendingColumns)
-                : ScreenText.caretRect()
-            let window = caret == nil ? ScreenText.focusedWindowFrame() : nil
-            DispatchQueue.main.async {
-                guard let self, mine == self.generation else { return }
-                self.place(text, target, caret: caret, window: window)
+        // A terminal's caret is not reported (or is wherever a full-screen program left the
+        // cursor), so it is found from the text just typed, which Ghostty reports up to a
+        // second late: look again a few times before settling for the window's corner.
+        let retries: [Double] = terminal ? [0, 0.15, 0.4, 0.9] : [0]
+        func attempt(_ index: Int) {
+            lookup.async { [weak self] in
+                let caret = terminal
+                    ? ScreenText.terminalCaret(after: shown, pendingColumns: pendingColumns)
+                    : ScreenText.caretRect()
+                let window = caret == nil ? ScreenText.focusedWindowFrame() : nil
+                DispatchQueue.main.async {
+                    guard let self, mine == self.generation else { return }
+                    if caret == nil, index + 1 < retries.count {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + retries[index + 1] - retries[index]) {
+                            if mine == self.generation { attempt(index + 1) }
+                        }
+                        return
+                    }
+                    self.place(text, target, caret: caret, window: window)
+                }
             }
         }
+        attempt(0)
     }
 
     func hide() {

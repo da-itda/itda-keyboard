@@ -35,6 +35,7 @@ public struct Decider: Sendable {
         case unclear = "애매함"
         case brokenWithoutParticle = "깨진 조합"
         case englishCapital = "영어 대문자"
+        case command = "터미널 명령어"
     }
 
     public struct Verdict: Sendable {
@@ -50,6 +51,11 @@ public struct Decider: Sendable {
     public var englishWords: Lexicon
     /// Words the person fixed by hand, by their lowercased keys: the language they meant.
     public var learned: [String: InputMode] = [:]
+    /// Two-key shell commands, converted in a terminal although they are short: ㅊㅇ there
+    /// is `cd`. Only ones whose keys never read as Korean in use: not ㅅㄱ (tr, 수고) or
+    /// ㄹㅇ (fd, 레알), nor rm (그) or du (여).
+    public var terminalCommands: Set<String> = ["cd", "ls", "mv", "ps", "df", "ll", "la", "ln",
+                                                "bc", "fg", "bg", "wc", "rg", "jq"]
     public var thresholds = Thresholds()
 
     public init(korean: KeyModel, english: KeyModel, koreanWords: Lexicon, englishWords: Lexicon) {
@@ -64,8 +70,9 @@ public struct Decider: Sendable {
     ///   - screen: the input mode the word was typed in.
     ///   - previousWasKorean: the language of the word before, nil when unknown. No particle
     ///     is split off after English: `New York` is not `New Yo가`.
+    ///   - inTerminal: the word was typed in a terminal, where short commands are common.
     public func verdict(word: String, trailing: String, screen: InputMode,
-                        previousWasKorean: Bool? = nil) -> Verdict {
+                        previousWasKorean: Bool? = nil, inTerminal: Bool = false) -> Verdict {
         guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return Verdict(plan: nil, reason: .notALetterWord, margin: 0) }
@@ -85,6 +92,9 @@ public struct Decider: Sendable {
         let broken = koreanForm.contains(where: ManualConversion.isLoneJamo)
 
         if keys.count < thresholds.minimumKeys {
+            if inTerminal, screen == .korean, broken, terminalCommands.contains(englishForm) {
+                return verdict(true, .command)
+            }
             let obvious = screen == .korean && broken && english >= thresholds.veryCommonEnglish
             return verdict(obvious, obvious ? .knownWord : .tooShort)
         }

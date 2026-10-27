@@ -74,6 +74,10 @@ enum Probe {
         Case(name: "다시 친 단어는 학습됨", startIn: .english, typed: "dkssudgktpdy ", expected: "dkssudgktpdy ",
              expectedSource: .english, thenType: "x", expectedAfter: "dkssudgktpdy x", pressSwitch: false,
              terminalOnly: true),
+        Case(name: "커서를 움직인 뒤 스위치 = 커서 앞 단어", startIn: .english, typed: "the dl ◀▶", expected: "the 이 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "the 이 "),
+        Case(name: "터미널 짧은 명령어", startIn: .korean, typed: "cd ", expected: "cd ",
+             expectedSource: .english, thenType: "x", expectedAfter: "cd x", pressSwitch: false, terminalOnly: true),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
              expectedSource: .english, thenType: "", expectedAfter: "rkskek ", terminalOnly: true),
         Case(name: "되돌린 단어는 학습됨", startIn: .english, typed: "rkskek ", expected: "rkskek ",
@@ -104,7 +108,8 @@ enum Probe {
                 sources.select(testCase.startIn)
                 try await pause(150)
                 try await type(testCase.typed)
-                try await pause(400)
+                // A terminal's caret is looked for again for up to 0.9 s.
+                try await pause(inTerminal ? 1300 : 400)
                 let label = previewLabelFrame()
                 let shot = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
                     .appendingPathComponent("../probe/preview-\(index).png").standardized.path
@@ -113,6 +118,12 @@ enum Probe {
                 capture.arguments = ["-x", shot]
                 try? capture.run()
                 capture.waitUntilExit()
+                if inTerminal {
+                    let rows = (ScreenText.focusedValue() ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+                    let shown = rows.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
+                    print("  화면 \(rows.count)행, 글자 있는 행: \(shown.map { "\($0.offset):\($0.element.trimmingCharacters(in: .whitespaces))" })")
+                    print("  커서 추정: \(ScreenText.terminalCaret(after: testCase.typed, pendingColumns: 0).map { "\($0)" } ?? "없음")")
+                }
                 let passed = (label != nil) == testCase.shows
                 if !passed { failures += 1 }
                 print("\(testCase.name)\t\(passed ? "통과" : "실패")\t표시 \(label.map { "\($0)" } ?? "없음") (기대: \(testCase.shows ? "표시" : "없음"))\t\(shot)")
@@ -383,6 +394,12 @@ enum Probe {
             if character == "ⓔ" {
                 InputSources().select(.english)
                 try await pause(150)
+                continue
+            }
+            // ◀ ▶ move the caret, which drops the word from the buffer.
+            if character == "◀" || character == "▶" {
+                try press(character == "◀" ? kVK_LeftArrow : kVK_RightArrow)
+                try await pause(60)
                 continue
             }
             if character == "…" {

@@ -85,6 +85,20 @@ struct DeciderTests {
         #expect(try fixed("goeh", .english, after: true) == "해도 ")
     }
 
+    @Test func shortCommandsInATerminal() throws {
+        var decider = try #require(Self.decider)
+        decider.learned = [:]
+        func fixed(_ word: String, terminal: Bool) -> String? {
+            decider.verdict(word: word, trailing: " ", screen: .korean, previousWasKorean: nil, inTerminal: terminal).plan?.insert
+        }
+        #expect(fixed("cd", terminal: true) == "cd ")
+        #expect(fixed("ls", terminal: true) == "ls ")
+        #expect(fixed("cd", terminal: false) == nil)
+        // Chat jamo stay, in a terminal too.
+        #expect(fixed("tr", terminal: true) == nil)
+        #expect(fixed("dd", terminal: true) == nil)
+    }
+
     @Test func learnedWordFollowsThePerson() throws {
         #expect(try fixed("figma", .english, learned: ["figma": .english]) == nil)
         #expect(try fixed("rk", .english, learned: ["rk": .korean]) == "가 ")

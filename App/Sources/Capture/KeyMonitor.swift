@@ -105,6 +105,9 @@ final class KeyMonitor {
             log.notice("event tap re-enabled after \(type.rawValue)")
             return pass
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            // A click does not move a terminal's cursor (a shell, Claude Code's input), so
+            // the word before it is still there for the switch.
+            if ScreenText.frontmostIsTerminal { return pass }
             buffer.reset()
             onWordChanged?("")
             onContextLost?()

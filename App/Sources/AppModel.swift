@@ -73,9 +73,14 @@ final class AppModel: ObservableObject {
     private var backspacesSinceAutomatic = 0
     /// The converter's own input source switches must not reset the buffer.
     private var ignoreSourceChangesUntil: TimeInterval = 0
-    /// A word ended by a space stays convertible by the switch this long. Spec 7 uses one
-    /// second for Tab; a key reached for after reading the word needs longer.
-    private let switchWindow: TimeInterval = 3
+    /// The switch right after an automatic conversion undoes it within this long.
+    private let undoWindow: TimeInterval = 3
+    /// A word ended by a space stays the switch's while nothing else is typed: any other
+    /// key starts a new word or resets the buffer. The limit only guards a forgotten one.
+    private let switchWindow: TimeInterval = 600
+    /// What the current line shows of the words typed on it, for finding a terminal's
+    /// caret (ScreenText.terminalCaret). Never stored or logged.
+    private var lineText = ""
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "app")
 
     private init() {}
@@ -88,6 +93,7 @@ final class AppModel: ObservableObject {
         monitor.onContextLost = { [weak self] in
             self?.previousWasKorean = nil
             self?.editingAfterAutomatic = nil
+            self?.lineText = ""
         }
         monitor.onBackspace = { [weak self] in self?.backspacePressed() }
         // After the key has gone on to the app.
@@ -160,10 +166,12 @@ final class AppModel: ObservableObject {
             previousWasKorean = inputSources.currentMode.map { $0 == .korean }
             return false
         }
+        let inTerminal = ScreenText.frontmostIsTerminal
         if let editing = editingAfterAutomatic {
             // Going back over a conversion: leave this word as typed. Typing the original
             // keys again says the conversion was wrong.
             editingAfterAutomatic = nil
+            noteLine(word, trailing, screen, plan: nil)
             previousWasKorean = screen == .korean
             let keys = ManualConversion.convertiblePiece(of: word, trailing: trailing).map { $0.piece.lowercased() }
             let retyped = keys == editing.keys && screen == editing.screen
@@ -175,7 +183,8 @@ final class AppModel: ObservableObject {
         }
         decider.learned = learned.entries
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
-                                      previousWasKorean: previousWasKorean)
+                                      previousWasKorean: previousWasKorean, inTerminal: inTerminal)
+        noteLine(word, trailing, screen, plan: verdict.plan)
         DecisionLog.append(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
                            screen: screen == .korean ? "한" : "영", keys: word.count,
                            previous: previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
@@ -206,6 +215,19 @@ final class AppModel: ObservableObject {
                               })
         }
         return true
+    }
+
+    /// Adds what the word leaves on screen to `lineText`.
+    private func noteLine(_ word: String, _ trailing: String, _ screen: InputMode, plan: ReplacementPlan?) {
+        var shown = Self.reading(word, screen) + trailing
+        if let plan { shown = String(shown.dropLast(plan.deleteCount)) + plan.insert }
+        lineText = String((lineText + shown).suffix(80))
+    }
+
+    /// What `keys` show on screen in `screen` mode; letters only are composed.
+    private static func reading(_ keys: String, _ screen: InputMode) -> String {
+        guard screen == .korean, let strokes = KeyStroke.keys(typed: keys) else { return keys }
+        return TwoSetKorean.compose(strokes)
     }
 
     private func refreshExcluded() {
@@ -244,7 +266,7 @@ final class AppModel: ObservableObject {
         else { previewRun = 0; return preview.hide() }
         decider.learned = learned.entries
         let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
-                                      previousWasKorean: previousWasKorean)
+                                      previousWasKorean: previousWasKorean, inTerminal: ScreenText.frontmostIsTerminal)
         guard let plan = verdict.plan else { previewRun = 0; return preview.hide() }
         previewRun += 1
         guard previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) else { return preview.hide() }
@@ -252,8 +274,9 @@ final class AppModel: ObservableObject {
         let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
         let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
         // A terminal draws the syllable being composed apart from its text: two columns.
+        let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
         preview.show(result, in: plan.target,
-                     shown: screen == .english ? onScreen : String(onScreen.dropLast()),
+                     shown: lineText + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
                      pendingColumns: screen == .english ? 0 : 2)
     }
 
@@ -263,7 +286,7 @@ final class AppModel: ObservableObject {
         ignoreSourceChangesUntil = time + 0.6
         // Right after an automatic conversion, with nothing typed since: undo it, and
         // never convert that word again.
-        if let last = lastAutomatic, monitor.typedCount == last.typedCount, time - last.at <= switchWindow {
+        if let last = lastAutomatic, monitor.typedCount == last.typedCount, time - last.at <= undoWindow {
             lastAutomatic = nil
             let undo = ReplacementPlan(deleteCount: last.plan.insert.count, expectedOnScreen: last.plan.insert,
                                        insert: last.plan.expectedOnScreen, target: last.screen)
@@ -280,14 +303,18 @@ final class AppModel: ObservableObject {
             return
         }
         lastAutomatic = nil
-        guard let target = monitor.buffer.target(now: time, window: switchWindow) else {
+        // Nothing typed since the caret moved: the word before it, read off the screen.
+        let buffered = monitor.buffer.target(now: time, window: switchWindow)
+            .map { (word: $0.word, trailing: $0.trailing, screen: InputMode?.none) }
+        guard let target = buffered ?? wordBeforeCaret() else {
             converter.convert(kind: .manual, plans: [], triggeredAt: time, replaced: {}) { [weak self] record, _ in
                 self?.lastRecord = record
             }
             return
         }
         let plans: [(InputMode, ReplacementPlan)] = [InputMode.english, .korean].compactMap { mode in
-            ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
+            if let only = target.screen, only != mode { return nil }
+            return ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
         }
         converter.convert(kind: .manual, plans: plans, triggeredAt: time, replaced: {}) { [weak self] record, carried in
             guard let self else { return }
@@ -301,6 +328,30 @@ final class AppModel: ObservableObject {
         }
         // Whatever happened, the next word starts fresh.
         monitor.resetBuffer()
+    }
+
+    /// The word just before the caret, as keys, when the app reports its text: after a
+    /// click back into a sentence. Hangul gives the keys that typed it; English letters
+    /// are the keys. One space after the word is kept as the trailing text.
+    private func wordBeforeCaret() -> (word: String, trailing: String, screen: InputMode?)? {
+        guard !ScreenText.frontmostIsTerminal, let before = ScreenText.textBeforeCaret(length: 40) else { return nil }
+        var text = Substring(before)
+        var trailing = ""
+        if text.last == " " { trailing = " "; text.removeLast() }
+        func isHangul(_ c: Character) -> Bool {
+            c.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x3163).contains($0.value) }
+        }
+        guard let last = text.last else { return nil }
+        if isHangul(last) {
+            let run = String(text.reversed().prefix(while: isHangul).reversed())
+            guard let keys = TwoSetKorean.decompose(run)?.typedText else { return nil }
+            return (keys, trailing, .korean)
+        }
+        if last.isASCII, last.isLetter {
+            let run = String(text.reversed().prefix { $0.isASCII && $0.isLetter }.reversed())
+            return (run, trailing, .english)
+        }
+        return nil
     }
 
     private func remember(_ keys: String, meant: InputMode) {
