@@ -82,8 +82,10 @@ func loadDecider(_ pack: URL) throws -> Decider {
     func text(_ name: String) throws -> String {
         try String(contentsOf: pack.appendingPathComponent(name), encoding: .utf8)
     }
-    return Decider(korean: KeyModel(parsing: try text("ko.ngram")), english: KeyModel(parsing: try text("en.ngram")),
-                   koreanWords: Lexicon(parsing: try text("ko.words")), englishWords: Lexicon(parsing: try text("en.words")))
+    var decider = Decider(korean: KeyModel(parsing: try text("ko.ngram")), english: KeyModel(parsing: try text("en.ngram")),
+                          koreanWords: Lexicon(parsing: try text("ko.words")), englishWords: Lexicon(parsing: try text("en.words")))
+    if let dictionary = try? text("en.dict") { decider.dictionaryParticleLike = Set(dictionary.split(separator: "\n").map(String.init)) }
+    return decider
 }
 
 struct Tally {
@@ -158,8 +160,8 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
     // in the right mode must not show one on the way.
     var previewKo = Tally(), previewEn = Tally(), earlyKo = Tally(), earlyEn = Tally()
     let previewMinimum = Int(ProcessInfo.processInfo.environment["PREVIEW_MIN"] ?? "") ?? 3
-    let previewKnownAtOnce = ProcessInfo.processInfo.environment["PREVIEW_KNOWN"] == "1"
-    let previewRun = Int(ProcessInfo.processInfo.environment["PREVIEW_RUN"] ?? "") ?? 1
+    let previewKnownAtOnce = ProcessInfo.processInfo.environment["PREVIEW_KNOWN"] != "0"
+    let previewRun = Int(ProcessInfo.processInfo.environment["PREVIEW_RUN"] ?? "") ?? 3
     /// The first prefix length at which the preview shows: `previewRun` prefixes in a row
     /// with a plan, the shortest at least `previewMinimum` keys.
     func previewAt(_ typed: String, _ screen: InputMode, _ previous: Bool?) -> Int? {
@@ -236,6 +238,17 @@ case "eval":
     } else {
         _ = try evaluate(pack: pack, raw: raw, decider: decider, verbose: true)
     }
+case "dictwords":
+    // langpack dictwords <out>: dictionary words whose end reads as a particle (en.dict)
+    let words = try String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)
+        .split(separator: "\n").map { $0.lowercased() }
+    let kept = Set(words.filter { word in
+        word.count >= 2 && word.allSatisfy { $0.isASCII && $0.isLetter } && !JosaSplitter.candidates(typed: word).isEmpty
+    }).sorted()
+    try (kept.joined(separator: "\n") + "\n").write(toFile: arguments[2], atomically: true, encoding: .utf8)
+    print("\(kept.count) words → \(arguments[2])")
+case "simulate":
+    try Simulation.main(arguments: arguments)
 case "try":
     // langpack try <pack> english|korean [--after-korean] words…  — verdicts for a typed
     // sentence, word by word; --after-korean starts it as if a Korean word came before.

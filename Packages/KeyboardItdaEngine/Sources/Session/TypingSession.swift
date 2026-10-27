@@ -1,0 +1,502 @@
+/// Everything keyboard-itda decides while someone types, apart from the system itself: the
+/// word being typed, the line it is on, the language of the word before (for particles),
+/// the last automatic conversion (for undo and for going back over it), the preview while
+/// a word is typed and the label for a word the caret went back to.
+///
+/// The app feeds it what the keyboard did and carries out what it returns; the simulator
+/// (`Tools/langpack simulate`) feeds it the same events for thousands of sentences, so
+/// what is measured there is what runs here. Times are seconds on any monotonic clock.
+public struct TypingSession: Sendable {
+    /// A key as far as the session cares.
+    public enum Key: Equatable, Sendable {
+        /// Part of a word: a letter, `-`, `_`, `.`, a digit or another symbol.
+        case letter(Character)
+        /// Ends the word: a space or punctuation.
+        case boundary(Character)
+        /// `(`, `[`, `{`: ends the word too, but nothing before it is converted with it.
+        case opener(Character)
+        case backspace
+        /// The caret one character left or right (an arrow key without Shift).
+        case left, right
+        /// Up, down, Home, End, Shift with an arrow: the caret went somewhere unknown.
+        case caretElsewhere
+        /// Return, Tab, Escape or another key that starts over.
+        case reset
+    }
+
+    public enum Kind: String, Sendable {
+        case automatic, manual, undo
+    }
+
+    /// One way to carry out a conversion: the plan if the word shows in `screen` mode.
+    public struct Choice: Equatable, Sendable {
+        public let screen: InputMode
+        public let plan: ReplacementPlan
+
+        public init(screen: InputMode, plan: ReplacementPlan) {
+            self.screen = screen
+            self.plan = plan
+        }
+    }
+
+    /// A conversion for the app to carry out, then report with `finished`.
+    public struct Conversion: Equatable, Sendable {
+        public let id: Int
+        public let kind: Kind
+        /// The app picks the one the screen shows (or the input source says).
+        public let choices: [Choice]
+        /// The word's mode is known, so where the screen cannot be checked it is trusted.
+        public let knownScreen: Bool
+    }
+
+    /// The small label by the caret.
+    public struct Label: Equatable, Sendable {
+        public enum Anchor: Equatable, Sendable {
+            /// The caret the app reports.
+            case caret
+            /// A terminal's caret, found on screen from the text around it.
+            case terminal(before: String, after: String, pendingColumns: Int)
+        }
+
+        public let text: String
+        /// The language `text` is in.
+        public let target: InputMode
+        /// A key to press, shown faintly.
+        public let hint: String
+        public let anchor: Anchor
+    }
+
+    /// Why a word was or was not converted, for the decision log. No word in it.
+    public struct Note: Equatable, Sendable {
+        public let screen: InputMode
+        public let keys: Int
+        public let previousWasKorean: Bool?
+        public let reason: String
+        public let margin: Double
+        public let converted: Bool
+    }
+
+    /// What a call asks the app to do.
+    public struct Effects: Equatable, Sendable {
+        public var conversion: Conversion?
+        public var note: Note?
+        /// Words learned, to be saved.
+        public var learned: [(keys: String, meant: InputMode)] = []
+        /// Hide the label now.
+        public var hideLabel = false
+        /// Call `check` once the caret has rested a moment.
+        public var checkSoon = false
+
+        public init() {}
+
+        public static func == (a: Effects, b: Effects) -> Bool {
+            a.conversion == b.conversion && a.note == b.note && a.hideLabel == b.hideLabel
+                && a.checkSoon == b.checkSoon
+                && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
+        }
+    }
+
+    public var decider: Decider?
+    /// Words fixed by hand: the language meant, by lowercased keys.
+    public var learned: [String: InputMode] = [:]
+    public var automatic = true
+    public var previewEnabled = true
+    public var checkEnabled = true
+
+    public private(set) var buffer = WordBuffer()
+    public private(set) var line = TerminalLine()
+    /// The language of the word before, for the particle rule; nil when unknown.
+    public private(set) var previousWasKorean: Bool?
+    /// Keys handled; the switch undoes an automatic conversion only if none came since.
+    public private(set) var typedCount = 0
+
+    /// The switch right after an automatic conversion undoes it within this long.
+    public var undoWindow = 3.0
+    /// A word ended by a space stays the switch's while nothing else is typed.
+    public var switchWindow = 600.0
+
+    private struct Automatic {
+        let id: Int
+        let word: String
+        let trailing: String
+        let screen: InputMode
+        let plan: ReplacementPlan
+        let typedCount: Int
+        let at: Double
+    }
+
+    private var lastAutomatic: Automatic?
+    /// Set by Backspace straight after an automatic conversion: the next word is left as
+    /// typed, and the same keys again are learned (spec 10.1 item 4).
+    private var editing: (keys: String, screen: InputMode)?
+    private var backspacesSinceAutomatic = 0
+    /// The word by a caret the person moved back, while its other reading is shown.
+    public private(set) var checked: (keys: String, screen: InputMode, trailing: String)?
+    /// The last boundary closed a bracket or quote, and the word now typed came straight
+    /// after it: a particle there is Korean (XIV)는).
+    private var closingBefore = false
+    private var wordAfterClosing = false
+    private var previewWord = ""
+    private var previewRun = 0
+    private var nextID = 0
+    /// What each pending manual conversion acts on, to learn from once it is done, and
+    /// whether the line has the word yet (a word still being typed is not in it).
+    private var pendingManual: [Int: (word: String, trailing: String, inLine: Bool)] = [:]
+    private var pendingUndo: [Int: Automatic] = [:]
+    public init(decider: Decider? = nil) {
+        self.decider = decider
+    }
+
+    // MARK: Keys
+
+    /// - Parameters:
+    ///   - screen: the input mode the key goes in, nil when it is neither.
+    ///   - inTerminal: the frontmost app is a terminal.
+    /// - Returns: for a boundary, possibly an automatic conversion; the app holds the keys
+    ///   typed after it until the conversion is done.
+    public mutating func key(_ key: Key, screen: InputMode?, inTerminal: Bool, at now: Double) -> Effects {
+        typedCount += 1
+        var effects = Effects()
+        switch key {
+        case .letter(let character):
+            endCheck()
+            if buffer.current.isEmpty { wordAfterClosing = closingBefore }
+            closingBefore = false
+            buffer.type(character)
+        case .boundary(let character), .opener(let character):
+            // `(` ends the word before it as a space does.
+            endCheck()
+            buffer.boundary(character, at: now)
+            if let ended = buffer.ended {
+                effects = wordEnded(ended.word, ended.trailing, screen: screen, inTerminal: inTerminal, at: now)
+            } else {
+                line.type(String(character))
+            }
+            closingBefore = ")]}'\"".contains(character)
+            wordAfterClosing = false
+        case .backspace:
+            endCheck()
+            backspace(screen: screen)
+        case .left, .right, .caretElsewhere:
+            effects.hideLabel = true
+            caretMoved(key, screen: screen, inTerminal: inTerminal)
+            effects.checkSoon = checkEnabled
+        case .reset:
+            contextLost()
+        }
+        return effects
+    }
+
+    /// A shortcut (⌘, ⌃ or ⌥ with a key), a click outside a terminal, a change of app: the
+    /// caret may be anywhere.
+    public mutating func contextLost() {
+        buffer.reset()
+        line.reset()
+        previousWasKorean = nil
+        editing = nil
+        endCheck()
+    }
+
+    /// The person switched the input source (⌃Space, Caps Lock, the menu): a new word
+    /// starts, but the sentence goes on, and the word before still counts for a particle.
+    /// - Parameter previous: the mode the word so far was typed in.
+    public mutating func sourceSwitched(from previous: InputMode?) {
+        commitWord(screen: previous)
+        endCheck()
+    }
+
+    /// Drops the word being typed, as after a conversion; the line keeps it.
+    public mutating func dropWord() {
+        buffer.reset()
+    }
+
+    /// The word being typed has ended without a boundary; the line takes what it shows.
+    private mutating func commitWord(screen: InputMode?) {
+        if !buffer.current.isEmpty, let screen { line.type(Self.reading(buffer.current, screen)) }
+        buffer.reset()
+    }
+
+    private mutating func backspace(screen: InputMode?) {
+        let before = buffer.current
+        if screen == .english {
+            buffer.backspace()
+        } else {
+            buffer.reset()
+        }
+        if before.isEmpty {
+            line.backspace()
+        } else if screen != .english {
+            // A jamo of the syllable being composed went; the line cannot follow that.
+            line.reset()
+        }
+        // Going back over an automatic conversion, with nothing else typed since.
+        guard let last = lastAutomatic,
+              typedCount - last.typedCount == backspacesSinceAutomatic + 1,
+              let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing)
+        else { return }
+        backspacesSinceAutomatic += 1
+        editing = (piece.lowercased(), last.screen)
+    }
+
+    private mutating func caretMoved(_ key: Key, screen: InputMode?, inTerminal: Bool) {
+        commitWord(screen: screen)
+        previousWasKorean = nil
+        editing = nil
+        endCheck()
+        guard inTerminal else { return line.reset() }
+        switch key {
+        case .left: line.left()
+        case .right: line.right()
+        default: line.reset()
+        }
+    }
+
+    private mutating func endCheck() {
+        checked = nil
+    }
+
+    // MARK: Automatic conversion
+
+    private mutating func wordEnded(_ word: String, _ trailing: String, screen: InputMode?, inTerminal: Bool,
+                                    at now: Double) -> Effects {
+        var effects = Effects()
+        guard automatic, var decider, let screen else {
+            if let screen { line.type(Self.reading(word, screen) + trailing) }
+            previousWasKorean = screen.map { $0 == .korean }
+            return effects
+        }
+        if let editing {
+            // Going back over a conversion: leave this word as typed. Typing the original
+            // keys again says the conversion was wrong.
+            self.editing = nil
+            line.type(Self.reading(word, screen) + trailing)
+            previousWasKorean = screen == .korean
+            let keys = ManualConversion.convertiblePiece(of: word, trailing: trailing).map { $0.piece.lowercased() }
+            let retyped = keys == editing.keys && screen == editing.screen
+            if retyped { effects.learned.append(learn(editing.keys, meant: editing.screen)) }
+            effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil,
+                                reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false)
+            return effects
+        }
+        decider.learned = learned
+        let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
+                                      previousWasKorean: previousWasKorean, inTerminal: inTerminal,
+                                      afterClosing: wordAfterClosing)
+        line.type(Self.reading(word, screen) + trailing)
+        if let plan = verdict.plan { line.replaceBeforeCaret(plan.deleteCount, with: plan.insert) }
+        effects.note = Note(screen: screen, keys: word.count, previousWasKorean: previousWasKorean,
+                            reason: verdict.reason.rawValue, margin: verdict.margin, converted: verdict.plan != nil)
+        previousWasKorean = (verdict.plan?.target ?? screen) == .korean
+        guard let plan = verdict.plan else { return effects }
+        let conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
+        // Recorded now, not when it is done: a Backspace may come first.
+        lastAutomatic = Automatic(id: conversion.id, word: word, trailing: trailing, screen: screen, plan: plan,
+                                  typedCount: typedCount, at: now)
+        backspacesSinceAutomatic = 0
+        effects.conversion = conversion
+        return effects
+    }
+
+    // MARK: The switch
+
+    /// Right ⌘ on its own.
+    /// - Parameter screenText: for an app that reports its text, what is before and after
+    ///   the caret; asked only when the session has no word of its own.
+    public mutating func switchPressed(at now: Double, inTerminal: Bool,
+                                       screenText: () -> (before: String, after: String)?) -> Effects {
+        var effects = Effects()
+        effects.hideLabel = true
+        // Right after an automatic conversion, with nothing typed since: undo it.
+        if let last = lastAutomatic, typedCount == last.typedCount, now - last.at <= undoWindow {
+            lastAutomatic = nil
+            let undo = ReplacementPlan(deleteCount: last.plan.insert.count, expectedOnScreen: last.plan.insert,
+                                       insert: last.plan.expectedOnScreen, target: last.screen)
+            effects.conversion = makeConversion(.undo, [Choice(screen: last.plan.target, plan: undo)], knownScreen: true)
+            pendingUndo[effects.conversion!.id] = last
+            buffer.reset()
+            return effects
+        }
+        lastAutomatic = nil
+        // The word being typed or just ended; else the one a moved caret rests after; else
+        // the one before the caret on screen.
+        var target: (word: String, trailing: String, screen: InputMode?, inLine: Bool)?
+        if let buffered = buffer.target(now: now, window: switchWindow) {
+            target = (buffered.word, buffered.trailing, nil, !buffered.trailing.isEmpty)
+        } else if let checked {
+            target = (checked.keys, checked.trailing, checked.screen, inTerminal)
+        } else if inTerminal {
+            target = Self.wordEnding(line.beforeCaret, after: line.afterCaret).map { ($0.keys, $0.trailing, $0.screen, true) }
+        } else if let text = screenText() {
+            target = Self.wordEnding(text.before, after: text.after).map { ($0.keys, $0.trailing, $0.screen, false) }
+        }
+        endCheck()
+        buffer.reset()
+        guard let target else {
+            effects.conversion = makeConversion(.manual, [], knownScreen: false)
+            return effects
+        }
+        let choices = [InputMode.english, .korean].compactMap { mode -> Choice? in
+            if let only = target.screen, only != mode { return nil }
+            return ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode)
+                .map { Choice(screen: mode, plan: $0) }
+        }
+        let conversion = makeConversion(.manual, choices, knownScreen: target.screen != nil)
+        pendingManual[conversion.id] = (target.word, target.trailing, target.inLine)
+        effects.conversion = conversion
+        return effects
+    }
+
+    /// The app carried out `conversion` (`carried` is the choice made) or gave it up (nil).
+    public mutating func finished(_ conversion: Conversion, carried: Choice?) -> Effects {
+        var effects = Effects()
+        switch conversion.kind {
+        case .automatic:
+            if carried == nil, lastAutomatic?.id == conversion.id {
+                lastAutomatic = nil
+                editing = nil
+            }
+        case .undo:
+            guard let last = pendingUndo.removeValue(forKey: conversion.id), let carried else { return effects }
+            line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
+            if let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing) {
+                effects.learned.append(learn(piece.lowercased(), meant: last.screen))
+            }
+            previousWasKorean = last.screen == .korean
+        case .manual:
+            guard let target = pendingManual.removeValue(forKey: conversion.id), let carried else { return effects }
+            if target.inLine {
+                line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
+            } else {
+                line.type(carried.plan.insert)
+            }
+            // Fixed by hand once, done automatically from now on.
+            if let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan) {
+                effects.learned.append(learn(lesson.keys, meant: lesson.meant))
+            }
+            previousWasKorean = carried.plan.target == .korean
+        }
+        return effects
+    }
+
+    private mutating func learn(_ keys: String, meant: InputMode) -> (keys: String, meant: InputMode) {
+        learned[keys] = meant
+        return (keys, meant)
+    }
+
+    private mutating func makeConversion(_ kind: Kind, _ choices: [Choice], knownScreen: Bool) -> Conversion {
+        nextID += 1
+        return Conversion(id: nextID, kind: kind, choices: choices, knownScreen: knownScreen)
+    }
+
+    // MARK: Labels
+
+    /// What the word being typed becomes at the next space, if anything; called after each
+    /// key. Nil means no label.
+    ///
+    /// A word cut short often reads oddly (있다 on its way is 있ㄷ), so the label waits for
+    /// three prefixes in a row, from three keys, that would all be converted, or for five
+    /// keys whose other reading is a listed word (치명ㄷ is claude). Words typed in the right
+    /// mode then show one 0.06% of the time; 7 in 10 typed in the wrong mode show it before
+    /// their last key (`langpack eval`, PREVIEW_RUN=3 PREVIEW_KNOWN=1, 2026-10-27).
+    public mutating func preview(screen: InputMode?, inTerminal: Bool) -> Label? {
+        let current = buffer.current
+        let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
+        previewWord = current
+        if !grew { previewRun = 0 }
+        guard previewEnabled, automatic, editing == nil, checked == nil, current.count >= 3, var decider,
+              let screen,
+              let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
+              let keys = KeyStroke.keys(typed: piece)
+        else { previewRun = 0; return nil }
+        decider.learned = learned
+        let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
+                                      previousWasKorean: previousWasKorean, inTerminal: inTerminal)
+        guard let plan = verdict.plan else { previewRun = 0; return nil }
+        previewRun += 1
+        guard previewRun >= 3 || (verdict.reason == .knownWord && current.count >= 5) else { return nil }
+        // What the piece will read: the part the plan keeps, then what it types.
+        let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
+        // A terminal draws the syllable being composed apart from its text: two columns.
+        let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
+        let anchor: Label.Anchor = inTerminal
+            ? .terminal(before: line.beforeCaret + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
+                        after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
+            : .caret
+        return Label(text: result, target: plan.target, hint: "", anchor: anchor)
+    }
+
+    /// The caret has rested after moving: the word just before it, read in the other
+    /// language, whatever the word. Whether that is what was meant is the person's call,
+    /// made with the switch.
+    /// - Parameter screenText: what the app reports around the caret; nil in a terminal,
+    ///   where the line followed from the keys is used.
+    public mutating func check(screenText: (before: String, after: String)?, inTerminal: Bool) -> Label? {
+        guard checkEnabled else { return nil }
+        let before = screenText?.before ?? (inTerminal ? line.beforeCaret : "")
+        let after = screenText?.after ?? (inTerminal ? line.afterCaret : "")
+        // What the switch would make of it: a particle stays Korean (Docsfh → Docs로).
+        guard let word = Self.wordEnding(before, after: after),
+              let plan = ManualConversion.plan(word: word.keys, trailing: "", screen: word.screen)
+        else { return nil }
+        let shown = Self.reading(word.keys, word.screen)
+        let other = String(shown.dropLast(plan.deleteCount)) + plan.insert
+        checked = word
+        return Label(text: other, target: plan.target, hint: "⌘",
+                     anchor: inTerminal ? .terminal(before: before, after: after, pendingColumns: 0) : .caret)
+    }
+
+    // MARK: Reading
+
+    /// What `keys` show on screen in `mode`: in Korean mode each run of letters composes,
+    /// anything else shows as it is.
+    public static func reading(_ keys: String, _ mode: InputMode) -> String {
+        guard mode == .korean else { return keys }
+        var result = "", run = ""
+        func flush() {
+            if !run.isEmpty, let strokes = KeyStroke.keys(typed: run) { result += TwoSetKorean.compose(strokes) }
+            run = ""
+        }
+        for character in keys {
+            if character.isASCII, character.isLetter {
+                run.append(character)
+            } else {
+                flush()
+                result.append(character)
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// The word typed with `keys` in `mode`, read in the other language.
+    public static func otherReading(_ keys: String, typedIn mode: InputMode) -> String? {
+        if mode == .korean { return keys }
+        return KeyStroke.keys(typed: keys).map(TwoSetKorean.compose)
+    }
+
+    /// The word that `before` ends with, possibly followed by one space: Hangul as the keys
+    /// that typed it, or English letters as they are. Nil inside a word or after anything
+    /// else.
+    public static func wordEnding(_ before: String, after: String) -> (keys: String, screen: InputMode, trailing: String)? {
+        func isHangul(_ c: Character) -> Bool {
+            c.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x3163).contains($0.value) }
+        }
+        func isLetter(_ c: Character) -> Bool { c.isASCII && c.isLetter }
+        var text = Substring(before)
+        var trailing = ""
+        if text.last == " " { trailing = " "; text.removeLast() }
+        guard let last = text.last else { return nil }
+        // The caret in the middle of a word: what to convert is unclear.
+        if trailing.isEmpty, let next = after.first, isHangul(next) || isLetter(next) { return nil }
+        if isHangul(last) {
+            let run = String(text.reversed().prefix(while: isHangul).reversed())
+            guard let keys = TwoSetKorean.decompose(run)?.typedText else { return nil }
+            return (keys, .korean, trailing)
+        }
+        if isLetter(last) {
+            return (String(text.reversed().prefix(while: isLetter).reversed()), .english, trailing)
+        }
+        return nil
+    }
+}

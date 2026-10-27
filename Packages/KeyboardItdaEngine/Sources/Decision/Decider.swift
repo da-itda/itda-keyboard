@@ -20,6 +20,9 @@ public struct Decider: Sendable {
         /// A two-key English word this common converts from broken Korean on screen (`of`
         /// shows as ㅐㄹ). Chat jamo stay: ㅋㅋ (zz), ㅎㅎ (gg), ㅇㅇ (dd) are far rarer.
         public var veryCommonEnglish = 200_000.0
+        /// A two-key word typed in English mode converts when its Korean reading is this
+        /// common and the keys are no English word: `sp` 네, `rm` 그, `dl` 이.
+        public var commonShortKorean = 100.0
 
         public init() {}
     }
@@ -36,6 +39,11 @@ public struct Decider: Sendable {
         case brokenWithoutParticle = "깨진 조합"
         case englishCapital = "영어 대문자"
         case command = "터미널 명령어"
+        case chat = "채팅 자모"
+        case shortKorean = "짧은 한국어"
+        case conversational = "대화체 어미"
+        case token = "기호 낀 영어"
+        case mixed = "영어+한국어"
     }
 
     public struct Verdict: Sendable {
@@ -54,6 +62,13 @@ public struct Decider: Sendable {
     /// Two-key shell commands, converted in a terminal although they are short: ㅊㅇ there
     /// is `cd`. Only ones whose keys never read as Korean in use: not ㅅㄱ (tr, 수고) or
     /// ㄹㅇ (fd, 레알), nor rm (그) or du (여).
+    /// Two-letter English written in lower case that the English list leaves out because
+    /// its keys spell common Korean (`co` 채, `fl` 리): never the short Korean rule's.
+    public var shortEnglish: Set<String> = ["co", "ep", "du", "fl", "fm", "au", "ch", "cl", "cp", "gb", "xl",
+                                            "qb", "ty", "cu", "fb", "db", "sb", "rp"]
+    /// English words in a dictionary whose end reads as a particle (`york`, `dark`): never
+    /// split, whatever comes before. Loaded from the pack's `en.dict`.
+    public var dictionaryParticleLike: Set<String> = []
     public var terminalCommands: Set<String> = ["cd", "ls", "mv", "ps", "df", "ll", "la", "ln",
                                                 "bc", "fg", "bg", "wc", "rg", "jq"]
     public var thresholds = Thresholds()
@@ -71,13 +86,23 @@ public struct Decider: Sendable {
     ///   - previousWasKorean: the language of the word before, nil when unknown. No particle
     ///     is split off after English: `New York` is not `New Yo가`.
     ///   - inTerminal: the word was typed in a terminal, where short commands are common.
+    ///   - afterClosing: the word was typed straight after `)`, `]` or a quote, where a
+    ///     particle is what follows in Korean (XIV)는).
     public func verdict(word: String, trailing: String, screen: InputMode,
-                        previousWasKorean: Bool? = nil, inTerminal: Bool = false) -> Verdict {
+                        previousWasKorean: Bool? = nil, inTerminal: Bool = false,
+                        afterClosing: Bool = false) -> Verdict {
+        if learned[word.lowercased()] == nil, let plan = tokenPlan(word: word, trailing: trailing, screen: screen) {
+            return Verdict(plan: plan, reason: .token, margin: 0)
+        }
         guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return Verdict(plan: nil, reason: .notALetterWord, margin: 0) }
         var splitParticle = false
-        let plan = { ManualConversion.plan(word: word, trailing: trailing, screen: screen, splitParticle: splitParticle) }
+        var tailKeys: Int?
+        let plan = {
+            ManualConversion.plan(word: word, trailing: trailing, screen: screen, splitParticle: splitParticle,
+                                  tailKeys: tailKeys)
+        }
         let englishForm = String(piece).lowercased()
         let koreanForm = TwoSetKorean.compose(keys)
         let margin = korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece))
@@ -90,41 +115,92 @@ public struct Decider: Sendable {
         let english = englishWords.count(englishForm)
         let koreanCount = koreanWords.count(koreanForm)
         let broken = koreanForm.contains(where: ManualConversion.isLoneJamo)
+        // Shift matters to two-set Korean on seven keys only, so a capital anywhere else
+        // was typed for English: DNAdml is DNA의, not 움의.
+        let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
+        let afterDigit = ManualConversion.pieceFollowsDigit(word: word, trailing: trailing)
+
+        if afterClosing, screen == .english, !broken, JosaSplitter.particles.contains(koreanForm) {
+            return verdict(true, .particle)
+        }
+
+        // ㅋㅋㅋ, ㅎㅎ, ㅠㅠ: chat, typed on purpose.
+        if screen == .korean, koreanForm.count >= 2, koreanForm.allSatisfy(ManualConversion.isLoneJamo),
+           Set(koreanForm).count == 1 {
+            return verdict(false, .chat)
+        }
 
         if keys.count < thresholds.minimumKeys {
             if inTerminal, screen == .korean, broken, terminalCommands.contains(englishForm) {
                 return verdict(true, .command)
             }
+            // DB, VS, I: Shift does nothing there in Korean mode.
+            if screen == .korean, englishCapital { return verdict(true, .englishCapital) }
+            // ㅐㅏ (ok), ㅖㄲ (PR): jamo with a vowel among them are never meant; Korean chat
+            // shorthand is consonants (ㅇㅋ) or one vowel twice (ㅠㅠ).
+            if screen == .korean, keys.count == 2, koreanForm.allSatisfy(ManualConversion.isLoneJamo),
+               koreanForm.contains(where: Self.isVowelJamo), Set(koreanForm).count == 2,
+               english >= thresholds.knownEnglish {
+                return verdict(true, .knownWord)
+            }
+            // 네, 그, 이 typed in English mode; after a number, a counter or particle (5건, 3시).
+            // Not with a capital (DB), not inside English, and not first on a terminal's line,
+            // where `rm` is a command.
+            // A particle on its own after a name or a number (keyboard-itda 가, 15로) is no
+            // English either.
+            let particle = JosaSplitter.particles.contains(koreanForm)
+            if screen == .english, !broken, !englishCapital, english < thresholds.knownEnglish,
+               !shortEnglish.contains(englishForm),
+               previousWasKorean != false || afterDigit || particle,
+               !(inTerminal && previousWasKorean == nil && !afterDigit),
+               koreanCount >= (afterDigit ? thresholds.commonKorean : thresholds.commonShortKorean),
+               !(afterDigit && englishForm == "th") {
+                return verdict(true, .shortKorean)
+            }
             let obvious = screen == .korean && broken && english >= thresholds.veryCommonEnglish
             return verdict(obvious, obvious ? .knownWord : .tooShort)
         }
 
-        // Shift matters to two-set Korean on seven keys only, so a capital anywhere else
-        // was typed for English: DNAdml is DNA의, not 움의.
-        let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
-
         // An English name with a Korean particle typed straight after it (spec 5.2.1).
-        // The plan splits off the longest particle, so that is the one judged.
-        // A particle straight after English is Korean, unless an English sentence is going
-        // on (New Yorkrk). A head that only looks English must not make a listed English
-        // word of the whole (woodwork is not woodwo가).
-        if broken || englishCapital, english < thresholds.commonEnglish, previousWasKorean != false,
+        // The plan splits off the longest particle, so that is the one judged. A word in
+        // the dictionary is never split (york is not yo가). A listed head splits after an
+        // English word too (Claude Codefh is Claude Code로); a head that only looks English
+        // needs no English sentence going on and no listed English whole (woodwork).
+        let dictionaryWord = dictionaryParticleLike.contains(englishForm)
+        // An English word and a Korean one, all in English mode: claudezhemrk is
+        // claude코드가. Not when the whole reads as Korean (xorqork is 택배가).
+        let mixedTail: Int? = screen == .english && english < thresholds.knownEnglish
+            && koreanCount < thresholds.commonKorean && margin < thresholds.withWord && previousWasKorean != false
+            ? mixedSplit(piece) : nil
+        if broken || englishCapital, english < thresholds.commonEnglish, !dictionaryWord,
            let split = JosaSplitter.candidates(typed: String(piece)).first {
             let evidence = englishEvidence(split.head)
-            if evidence == .known || (evidence == .pattern && english < thresholds.knownEnglish) {
+            if evidence == .known { return verdict(true, .particle) }
+            // A head that only looks English: a listed word with a Korean word after it
+            // explains the keys better.
+            if let mixedTail {
+                tailKeys = mixedTail
+                return verdict(true, .mixed)
+            }
+            if evidence == .pattern && english < thresholds.knownEnglish && previousWasKorean != false {
                 return verdict(true, .particle)
             }
         }
         // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
         // English head and a whole that is a word in neither list. On a
         // Korean screen the head must also look English by its keys: 덱은 is not epr은.
-        if !broken, previousWasKorean != false, english < thresholds.knownEnglish,
+        if !broken, !dictionaryWord, english < thresholds.knownEnglish,
            koreanCount < thresholds.commonKorean,
            let split = JosaSplitter.candidates(typed: String(piece)).first,
            split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,
            screen == .english || englishMargin(split.head) > thresholds.withWord {
             splitParticle = true
             return verdict(true, .particle)
+        }
+
+        if let mixedTail {
+            tailKeys = mixedTail
+            return verdict(true, .mixed)
         }
 
         switch screen {
@@ -140,6 +216,11 @@ public struct Decider: Sendable {
             if margin > thresholds.withoutWord, english < thresholds.knownEnglish {
                 return verdict(true, .keyPattern)
             }
+            // The lists come from encyclopedia text, which hardly says 왜요 or 했어요.
+            if margin > 0, english < thresholds.knownEnglish, koreanForm.count >= 2,
+               Self.conversationalEndings.contains(where: koreanForm.hasSuffix) {
+                return verdict(true, .conversational)
+            }
             return verdict(false, .unclear)
         case .korean:
             // The screen shows Korean; is it English typed in the wrong mode?
@@ -150,6 +231,171 @@ public struct Decider: Sendable {
             if margin < -thresholds.withoutWord { return verdict(true, .keyPattern) }
             return verdict(false, .unclear)
         }
+    }
+
+    /// Where an English word ends and a Korean one starts in keys typed all in English mode:
+    /// the longest listed head whose rest is a common Korean word of two syllables or more
+    /// (ghost|tyrk, 쇼가, is not one). The keys of the Korean part.
+    private func mixedSplit(_ piece: Substring) -> Int? {
+        guard piece.count >= 7 else { return nil }
+        for headLength in stride(from: piece.count - 4, through: 3, by: -1) {
+            let head = String(piece.prefix(headLength)), tail = piece.suffix(piece.count - headLength)
+            guard let tailStrokes = KeyStroke.keys(typed: tail) else { continue }
+            let tailReading = TwoSetKorean.compose(tailStrokes)
+            guard tailReading.count >= 2, !tailReading.contains(where: ManualConversion.isLoneJamo),
+                  koreanWords.count(tailReading) >= thresholds.commonKorean * 10,
+                  englishEvidence(head) == .known
+            else { continue }
+            return tail.count
+        }
+        return nil
+    }
+
+    static func isVowelJamo(_ character: Character) -> Bool {
+        guard let value = character.unicodeScalars.first?.value else { return false }
+        return (0x314F...0x3163).contains(value)
+    }
+
+    /// Polite and plain sentence endings of speech, rare in the encyclopedia text.
+    static let conversationalEndings = ["요", "죠", "니다", "니까"]
+
+    /// Units written straight after a number: kept English (4m, 60cm, 5th, 3pm).
+    public var units: Set<String> = [
+        "km", "cm", "mm", "nm", "um", "m", "kg", "mg", "g", "t", "ml", "l", "cc", "kb", "mb", "gb", "tb", "pb",
+        "bit", "bits", "byte", "bytes", "px", "pt", "em", "rem", "dpi", "ppi", "ms", "s", "sec", "min", "h", "hr",
+        "hrs", "d", "w", "y", "hz", "khz", "mhz", "ghz", "rpm", "fps", "mph", "kph", "kmh", "kw", "mw", "kwh", "v",
+        "a", "mah", "lb", "lbs", "oz", "ft", "in", "yd", "mi", "gal", "am", "pm", "th", "st", "nd", "rd", "k", "x",
+        "p", "b", "f", "c", "usd", "krw", "eur", "jpy", "btc", "eth", "years", "days", "hours", "minutes", "times"
+    ]
+
+    /// A word made of parts, read part by part: letters split by digits or symbols
+    /// (`ㅜㄷㅌㅅ.ㅓㄴ` next.js, `ㅍ2로` v2로, `wp229eo` 제229대, `1990sus` 1990년), or a
+    /// capital abbreviation against Korean (`ㅁ급` A급, `gksalFTA` 한미FTA). Each part
+    /// keeps its language or flips on its own; nil when nothing flips, when the word is
+    /// one plain part (the piece rules judge those), or when a part is unclear.
+    private func tokenPlan(word: String, trailing: String, screen: InputMode) -> ReplacementPlan? {
+        guard word.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
+        // Letter runs and what lies between them, in order.
+        var parts: [(text: String, letters: Bool)] = []
+        for character in word {
+            let letter = character.isLetter
+            if let last = parts.last, last.letters == letter {
+                parts[parts.count - 1].text.append(character)
+            } else {
+                parts.append((String(character), letter))
+            }
+        }
+        // A capital abbreviation inside a run is a part of its own: FTA in gksalFTA, D in
+        // Dchwja. Shift on QWERTOP types Korean double consonants (ㄲ is R), so a run of
+        // capitals counts only with a letter outside them.
+        func isAbbreviation(_ text: String) -> Bool {
+            text.allSatisfy(\.isUppercase) && text.contains { !"QWERTOP".contains($0) }
+        }
+        var split: [(text: String, letters: Bool)] = []
+        for part in parts {
+            guard part.letters else { split.append(part); continue }
+            var pieces: [String] = []
+            var current = "", currentIsCapital = false
+            for character in part.text {
+                let capital = character.isUppercase
+                if !current.isEmpty, capital != currentIsCapital {
+                    pieces.append(current)
+                    current = ""
+                }
+                current.append(character)
+                currentIsCapital = capital
+            }
+            pieces.append(current)
+            // Join back what is no abbreviation: 잠깐 (wkaRks) stays one run.
+            var joined: [String] = []
+            for piece in pieces {
+                if let last = joined.last, !isAbbreviation(piece), !isAbbreviation(last) {
+                    joined[joined.count - 1] += piece
+                } else {
+                    joined.append(piece)
+                }
+            }
+            split += joined.map { ($0, true) }
+        }
+        let runs = split.indices.filter { split[$0].letters }
+        guard !runs.isEmpty, split.count > 1 else { return nil }
+        // Chat with punctuation (ㅋㅋ., ㅠㅠ!) stays.
+        if runs.count == 1, let strokes = KeyStroke.keys(typed: split[runs[0]].text) {
+            let reading = TwoSetKorean.compose(strokes)
+            if reading.count >= 2, reading.allSatisfy(ManualConversion.isLoneJamo), Set(reading).count == 1 { return nil }
+        }
+
+        var out = "", flipped = false, lastTarget = screen
+        for (index, part) in split.enumerated() {
+            guard part.letters, let strokes = KeyStroke.keys(typed: part.text) else {
+                out += part.text
+                continue
+            }
+            let reading = TwoSetKorean.compose(strokes)
+            let broken = reading.contains(where: ManualConversion.isLoneJamo)
+            let lower = part.text.lowercased()
+            let englishCount = englishWords.count(lower)
+            let koreanWord = koreanWords.count(reading) >= thresholds.commonKorean
+                || JosaSplitter.particles.contains(reading)
+            let afterDigit = index > 0 && split[index - 1].text.last?.isNumber == true
+            let isLast = index == runs.last
+            let english: Bool
+            switch screen {
+            case .korean:
+                // The screen shows `reading`.
+                // A Korean word on screen stays, English or not (1990년: `sus` is English too).
+                if isAbbreviation(part.text) {
+                    english = true
+                } else if !broken, koreanWord {
+                    english = false
+                } else if broken || (afterDigit && units.contains(lower)) {
+                    english = true
+                } else if englishCount >= thresholds.knownEnglish {
+                    english = true
+                } else {
+                    return nil
+                }
+                if english, isLast, let josa = JosaSplitter.candidates(typed: part.text).first,
+                   TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
+                    // keyboard-itda가: the particle at the end stays Korean.
+                    out += josa.head + josa.josa
+                    flipped = true
+                    lastTarget = .korean
+                    continue
+                }
+                out += english ? part.text : reading
+                if english { flipped = true }
+                lastTarget = english ? .english : .korean
+            case .english:
+                // The screen shows the keys.
+                let korean: Bool
+                if afterDigit, units.contains(lower) {
+                    korean = false
+                } else if isAbbreviation(part.text) {
+                    korean = false
+                } else if !broken, koreanWord,
+                          reading.count >= 2 || afterDigit || JosaSplitter.particles.contains(reading),
+                          afterDigit || englishCount < thresholds.knownEnglish
+                            || (isLast && index > 0 && JosaSplitter.particles.contains(reading)),
+                          !part.text.contains(where: \.isUppercase) || part.text.count > 1 {
+                    korean = true
+                } else if broken || englishCount >= thresholds.knownEnglish || part.text.count <= 2 {
+                    korean = false
+                } else {
+                    return nil
+                }
+                out += korean ? reading : part.text
+                if korean { flipped = true }
+                lastTarget = korean ? .korean : .english
+            }
+        }
+        guard flipped else { return nil }
+        // Only what changes is retyped: 17qnxj deletes qnxj, not 17.
+        let shown = screen == .korean ? TypingSession.reading(word, .korean) : word
+        let kept = zip(shown, out).prefix { $0 == $1 }.count
+        return ReplacementPlan(deleteCount: shown.count - kept + trailing.count,
+                               expectedOnScreen: String(shown.dropFirst(kept)) + trailing,
+                               insert: String(out.dropFirst(kept)) + trailing, target: lastTarget)
     }
 
     private enum Evidence { case none, pattern, known }

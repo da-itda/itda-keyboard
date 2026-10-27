@@ -21,7 +21,14 @@ public enum JosaSplitter {
         "가", "이", "은", "는", "을", "를", "에", "에서", "에게", "의", "도",
         "로", "으로", "와", "과", "만", "랑", "이랑", "하고", "한테", "께서",
         "부터", "까지", "처럼", "보다", "에는", "에도", "로는", "으로는",
-        "이다", "이고", "라고", "이라고", "입니다", "이에요", "예요"
+        "이다", "이고", "라고", "이라고", "입니다", "이에요", "예요",
+        // Endings that follow a noun as often (condition이었어요, Docs에서는).
+        "이었어요", "였어요", "이었다", "였다", "이었고", "인데", "이라서", "이지만", "이죠",
+        "이네요", "인가요", "에서는", "에서도", "에게서", "한테서", "으로도", "로도", "까지는",
+        "부터는", "마다", "밖에", "조차", "이나", "이라도", "라도", "와는", "과는", "에게는",
+        "으로는", "께", "이랑은", "같은", "같이", "라는", "이라는", "란", "이란", "와의", "과의",
+        "에서의", "로의", "으로의", "와도", "과도", "만큼", "이며", "이자", "로서", "으로서", "로써",
+        "으로써", "에선", "에게도", "한테도", "대로"
     ]
     private static let particleSet = Set(particles)
     private static let longestParticleKeys = particles
@@ -52,10 +59,11 @@ public enum JosaSplitter {
 
     /// The letters after the last separator, or nil when the word cannot be split.
     private static func splittablePiece(of typed: String) -> Substring? {
-        guard typed.allSatisfy({ ($0.isASCII && $0.isLetter) || separators.contains($0) })
+        func isBreak(_ c: Character) -> Bool { separators.contains(c) || (c.isASCII && c.isNumber) || "#+".contains(c) }
+        guard typed.allSatisfy({ ($0.isASCII && $0.isLetter) || isBreak($0) })
         else { return nil }
         let piece = typed
-            .split(omittingEmptySubsequences: false, whereSeparator: separators.contains)
+            .split(omittingEmptySubsequences: false, whereSeparator: isBreak)
             .last!
         return piece.isEmpty ? nil : piece
     }

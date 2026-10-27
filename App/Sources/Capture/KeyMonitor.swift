@@ -3,46 +3,33 @@ import Carbon.HIToolbox
 import KeyboardItdaEngine
 import os
 
-/// The event tap: keeps the word buffer, reports each finished word, and spots the app's own
-/// keys.
+/// The event tap: classifies each key for the TypingSession, holds keys while a word is
+/// being replaced, and spots the switch (right ⌘) and the app's own keys.
 ///
 /// Every event is handed straight back except the two ⌃⌥⌘ shortcuts and, while a word is
 /// being replaced, the keys typed meanwhile: those are held and sent on afterwards, so they
-/// land after the replacement and in its language. Nothing typed is stored beyond the
-/// current word, and nothing is written anywhere (spec 13).
+/// land after the replacement and in its language. Nothing typed is kept here, and nothing
+/// is written anywhere (spec 13).
 @MainActor
 final class KeyMonitor {
     /// Marks the events the app posts itself, so the tap does not read them back.
     nonisolated static let injectedMarker: Int64 = 0x4B49_5444
-    static let caretKeys: Set<Int> = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
-                                      kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown]
 
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
-    /// The word being typed changed (empty when it ended or was dropped); for the preview.
-    var onWordChanged: ((_ current: String) -> Void)?
-    /// Backspace went through to the app; the word being typed before it.
-    var onBackspace: ((_ wordBefore: String) -> Void)?
-    /// The caret was moved by an arrow-like key (its key code; with Shift, a selection) or
-    /// by a click (nil). `wordBefore` is the word that was being typed.
-    var onCaretMoved: ((_ keyCode: Int?, _ shift: Bool, _ wordBefore: String) -> Void)?
-    /// A space or punctuation ended a word. Return true to hold the keys that follow
-    /// until `releaseHeld()`: the word is about to be replaced.
-    var onWordEnded: ((_ word: String, _ trailing: String) -> Bool)?
+    /// A key for the session. Return true to hold the keys that follow until
+    /// `releaseHeld()`: the word just ended is about to be replaced.
+    var onKey: ((TypingSession.Key) -> Bool)?
+    /// A shortcut went through (⌘, ⌃ or ⌥ with a key), or keys are not being followed
+    /// (paused, a password field). `switchesSource`: it was ⌃Space.
+    var onShortcut: ((_ switchesSource: Bool) -> Void)?
+    /// A click outside a terminal: the caret may be anywhere.
+    var onClick: (() -> Void)?
     var onReset: (() -> Void)?
-    /// The caret may have moved (click, arrow key, shortcut): what came before is unknown.
-    var onContextLost: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var isPaused = false
     /// The frontmost app is one keyboard-itda stays out of (ExcludedApps).
     var isExcluded = false
-    /// The input source the word is being typed in; Backspace means one key only in
-    /// English mode.
-    var screenMode: () -> InputMode? = { nil }
 
-    private(set) var buffer = WordBuffer()
-    /// Counts every key that reached the buffer, so a caller can tell whether anything was
-    /// typed since a given moment.
-    private(set) var typedCount = 0
     private var tap: CFMachPort?
     private var held: [CGEvent] = []
     private var holdingSince: TimeInterval?
@@ -75,11 +62,6 @@ final class KeyMonitor {
         return true
     }
 
-    func resetBuffer() {
-        buffer.reset()
-        onWordChanged?("")
-    }
-
     /// Sends the keys held during a replacement, in the order they were typed. They come
     /// back through the tap as ordinary keys.
     func releaseHeld() {
@@ -106,16 +88,13 @@ final class KeyMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            buffer.reset()
+            onShortcut?(false)
             log.notice("event tap re-enabled after \(type.rawValue)")
             return pass
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             // A click does not move a terminal's cursor (a shell, Claude Code's input), so
             // the word before it is still there for the switch.
-            if ScreenText.frontmostIsTerminal { return pass }
-            buffer.reset()
-            onContextLost?()
-            onCaretMoved?(nil, false, "")
+            if !ScreenText.frontmostIsTerminal { onClick?() }
             return pass
         case .flagsChanged:
             watchRightCommand(event)
@@ -144,40 +123,13 @@ final class KeyMonitor {
 
         if isPaused || isExcluded || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
             || flags.contains(.maskAlphaShift) {
-            buffer.reset()
-            // ⌃Space switches the input source: a new word starts, but the sentence goes on,
-            // and the word before still tells whether a particle may follow (ghostty가).
-            let switchesSource = keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand)
-            if !switchesSource { onContextLost?() }
-            onWordChanged?("")
+            onShortcut?(keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand))
             return pass
         }
-
-        typedCount += 1
-        switch USKeyboard.action(keyCode: keyCode, shift: flags.contains(.maskShift)) {
-        case .type(let character):
-            buffer.type(character)
-        case .boundary(let character):
-            buffer.boundary(character, at: ProcessInfo.processInfo.systemUptime)
+        if onKey?(USKeyboard.key(keyCode: keyCode, shift: flags.contains(.maskShift))) == true {
             // The boundary itself goes through; whatever is typed after it waits.
-            if let ended = buffer.ended, onWordEnded?(ended.word, ended.trailing) == true {
-                holdingSince = ProcessInfo.processInfo.systemUptime
-            }
-        case .backspace:
-            let before = buffer.current
-            if screenMode() == .english { buffer.backspace() } else { buffer.reset() }
-            onBackspace?(before)
-        case .reset:
-            let before = buffer.current
-            buffer.reset()
-            if Self.caretKeys.contains(keyCode) {
-                // The sentence is still there; the app follows the caret (AppModel).
-                onCaretMoved?(keyCode, flags.contains(.maskShift), before)
-                return pass
-            }
-            onContextLost?()
+            holdingSince = ProcessInfo.processInfo.systemUptime
         }
-        onWordChanged?(buffer.current)
         return pass
     }
 

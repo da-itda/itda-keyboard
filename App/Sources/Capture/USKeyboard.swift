@@ -1,33 +1,28 @@
 import Carbon.HIToolbox
+import KeyboardItdaEngine
 
 /// What each physical key prints on a US layout. The word buffer is kept in these
 /// characters whatever input source is on, so the engine sees `dkssud` for 안녕.
 enum USKeyboard {
-    enum Action: Equatable {
-        /// Part of the word: a letter, `-`, `_`, `.`, or anything else that makes the
-        /// word unconvertible (a digit, `@`, `/`).
-        case type(Character)
-        /// Ends the word and keeps it convertible for a moment.
-        case boundary(Character)
-        case backspace
-        /// Anything that may move the caret or start over (spec 6.3).
-        case reset
-    }
-
     private static let boundaries: Set<Character> = [",", ";", ":", "!", "?", "'", "\"", ")", "]", "}"]
     private static let openers: Set<Character> = ["(", "[", "{"]
 
-    static func action(keyCode: Int, shift: Bool) -> Action {
+    /// What the key means to the TypingSession.
+    static func key(keyCode: Int, shift: Bool) -> TypingSession.Key {
         switch keyCode {
         case kVK_Space: return .boundary(" ")
         case kVK_Delete: return .backspace
+        case kVK_LeftArrow where !shift: return .left
+        case kVK_RightArrow where !shift: return .right
+        case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown:
+            return .caretElsewhere
         default: break
         }
         guard let pair = characters[keyCode] else { return .reset }
         let character = shift ? pair.shifted : pair.plain
         if boundaries.contains(character) { return .boundary(character) }
-        if openers.contains(character) { return .reset }
-        return .type(character)
+        if openers.contains(character) { return .opener(character) }
+        return .letter(character)
     }
 
     /// The key and Shift state that type `character` on a US layout.

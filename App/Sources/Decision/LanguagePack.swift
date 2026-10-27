@@ -9,10 +9,12 @@ enum LanguagePack {
         func read(_ name: String) throws -> String {
             try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
         }
-        return Decider(korean: KeyModel(parsing: try read("ko.ngram")),
-                       english: KeyModel(parsing: try read("en.ngram")),
-                       koreanWords: Lexicon(parsing: try read("ko.words")),
-                       englishWords: Lexicon(parsing: try read("en.words")))
+        var decider = Decider(korean: KeyModel(parsing: try read("ko.ngram")),
+                              english: KeyModel(parsing: try read("en.ngram")),
+                              koreanWords: Lexicon(parsing: try read("ko.words")),
+                              englishWords: Lexicon(parsing: try read("en.words")))
+        decider.dictionaryParticleLike = Set(try read("en.dict").split(separator: "\n").map(String.init))
+        return decider
     }
 
     /// Inside the app bundle; a debug build run from the source tree reads the repository's.

@@ -55,19 +55,8 @@ final class PreviewPanel {
         panel.contentView = background
     }
 
-    /// Where the label goes.
-    enum Anchor {
-        /// The caret the app reports through Accessibility.
-        case caret
-        /// A terminal's caret, found from the text around it (ScreenText.terminalCaret).
-        case terminal(before: String, after: String, pendingColumns: Int)
-    }
-
-    /// - Parameters:
-    ///   - text: the word as it would read in `target`.
-    ///   - target: its language, shown as 한 or A.
-    ///   - hint: a key to press, shown faintly after the word.
-    func show(_ text: String, in target: InputMode, hint hintText: String = "", at anchor: Anchor) {
+    func show(_ label: TypingSession.Label) {
+        let text = label.text, target = label.target, hintText = label.hint, anchor = label.anchor
         generation += 1
         let mine = generation
         // Ghostty reports its text up to a second after drawing it: look again a few times

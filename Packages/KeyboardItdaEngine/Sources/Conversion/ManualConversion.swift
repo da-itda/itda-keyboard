@@ -33,8 +33,10 @@ public enum ManualConversion {
     ///   - screen: the input mode the word was typed in, so what the screen shows.
     ///   - splitParticle: split off a particle even though the whole reads as Korean
     ///     (slackeh, 님차도); the decision engine knows when the head is English.
+    ///   - tailKeys: on an English screen, turn only this many keys at the end to Korean
+    ///     (claudezhemrk → claude코드가); the decision engine found where.
     public static func plan(word: String, trailing: String, screen: InputMode,
-                            splitParticle: Bool = false) -> ReplacementPlan? {
+                            splitParticle: Bool = false, tailKeys: Int? = nil) -> ReplacementPlan? {
         guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return nil }
@@ -46,6 +48,15 @@ public enum ManualConversion {
             ? JosaSplitter.candidates(typed: String(piece)).first
             : nil
 
+        if screen == .english, let tailKeys, tailKeys < piece.count,
+           let tail = KeyStroke.keys(typed: piece.suffix(tailKeys)) {
+            return ReplacementPlan(
+                deleteCount: tailKeys + trailing.count,
+                expectedOnScreen: String(piece.suffix(tailKeys)) + trailing,
+                insert: TwoSetKorean.compose(tail) + trailing,
+                target: .korean
+            )
+        }
         switch (screen, split) {
         case (.english, let split?):
             let particleKeys = piece.count - split.head.count
@@ -75,8 +86,9 @@ public enum ManualConversion {
     }
 
     /// The letters a conversion may change, and the trailing text with any separators the
-    /// word ended in (`dkssud.` is the word `dkssud` before a full stop). Nil when the
-    /// word holds anything but letters and `-`, `_`, `.`.
+    /// word ended in (`dkssud.` is the word `dkssud` before a full stop). Digits part
+    /// pieces too: in `17qnxj` only `qnxj` (부터) can change. Nil when the word holds
+    /// anything but letters, digits and `-`, `_`, `.`, or ends in a digit.
     public static func convertiblePiece(of word: String, trailing: String) -> (piece: Substring, trailing: String)? {
         var word = Substring(word)
         var trailing = trailing
@@ -84,11 +96,22 @@ public enum ManualConversion {
             trailing = String(last) + trailing
             word = word.dropLast()
         }
-        guard word.allSatisfy({ ($0.isASCII && $0.isLetter) || separators.contains($0) }),
-              let piece = word.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).last,
+        guard word.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || separators.contains($0) || "#+".contains($0) }),
+              let piece = word.split(omittingEmptySubsequences: false, whereSeparator: isPieceBreak).last,
               !piece.isEmpty
         else { return nil }
         return (piece, trailing)
+    }
+
+    /// Whether the piece of `word` that converts comes straight after a digit (`5rjs`).
+    public static func pieceFollowsDigit(word: String, trailing: String) -> Bool {
+        guard let (piece, moved) = convertiblePiece(of: word, trailing: trailing) else { return false }
+        let core = word.dropLast(moved.count - trailing.count)
+        return core.dropLast(piece.count).last?.isNumber ?? false
+    }
+
+    static func isPieceBreak(_ character: Character) -> Bool {
+        separators.contains(character) || (character.isASCII && character.isNumber) || "#+".contains(character)
     }
 
     /// What a fix by hand teaches (spec 1.2, "fixed once, never again"): the word's keys and

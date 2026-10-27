@@ -15,8 +15,10 @@ struct DeciderTests {
         guard let ko = read("ko.ngram"), let en = read("en.ngram"),
               let koWords = read("ko.words"), let enWords = read("en.words")
         else { return nil }
-        return Decider(korean: KeyModel(parsing: ko), english: KeyModel(parsing: en),
-                       koreanWords: Lexicon(parsing: koWords), englishWords: Lexicon(parsing: enWords))
+        var decider = Decider(korean: KeyModel(parsing: ko), english: KeyModel(parsing: en),
+                              koreanWords: Lexicon(parsing: koWords), englishWords: Lexicon(parsing: enWords))
+        decider.dictionaryParticleLike = Set((read("en.dict") ?? "").split(separator: "\n").map(String.init))
+        return decider
     }()
 
     private func fixed(_ word: String, _ screen: InputMode, after previous: Bool? = true,
@@ -37,7 +39,7 @@ struct DeciderTests {
         #expect(try fixed(typed, .korean, after: false) == expected)
     }
 
-    @Test(arguments: ["the", "quick", "brown", "keyboard", "work", "park", "dark", "york", "is", "rk", "dl"])
+    @Test(arguments: ["the", "quick", "brown", "keyboard", "work", "park", "dark", "york", "is", "of", "to"])
     func englishTypedOnPurposeStays(typed: String) throws {
         #expect(try fixed(typed, .english) == nil)
     }
@@ -54,8 +56,70 @@ struct DeciderTests {
         #expect(try fixed("DNAdml", .english) == "의 ")
     }
 
-    @Test func particleNeedsKoreanBefore() throws {
-        #expect(try fixed("Yorkrk", .english, after: false) == nil)
+    @Test func dictionaryWordsAreNeverSplit() throws {
+        // york, dark, network end in 가's keys but are words; York가 is not one.
+        #expect(try fixed("york", .english, after: true) == nil)
+        #expect(try fixed("network", .english, after: true) == nil)
+        #expect(try fixed("Yorkrk", .english, after: false) == "가 ")
+    }
+
+    @Test func listedNameSplitsAfterEnglishToo() throws {
+        // Claude Code로, Google Docs로: the word before is English.
+        #expect(try fixed("Codefh", .english, after: false) == "로 ")
+        #expect(try fixed("Docsfh", .english, after: false) == "로 ")
+    }
+
+    @Test func shortKoreanWordsInEnglishMode() throws {
+        #expect(try fixed("sp", .english, after: true) == "네 ")
+        #expect(try fixed("rm", .english, after: nil) == "그 ")
+        #expect(try fixed("dl", .english, after: true) == "이 ")
+        // Not inside an English sentence unless it is a particle, and never an English word.
+        #expect(try fixed("sp", .english, after: false) == nil)
+        #expect(try fixed("rk", .english, after: false) == "가 ")
+        #expect(try fixed("of", .english, after: true) == nil)
+    }
+
+    @Test func afterADigit() throws {
+        #expect(try fixed("17qnxj", .english, after: true) == "부터 ")
+        #expect(try fixed("5rjs", .english, after: true) == "건 ")
+        #expect(try fixed("5th", .english, after: true) == nil)
+        #expect(try fixed("3pm", .english, after: true) == nil)
+    }
+
+    @Test func chatJamoStay() throws {
+        #expect(try fixed("zzz", .korean, after: true) == nil)
+        #expect(try fixed("gggg", .korean, after: nil) == nil)
+    }
+
+    @Test func capitalsInKoreanModeAreEnglish() throws {
+        #expect(try fixed("DB", .korean, after: true) == "DB ")
+        #expect(try fixed("VS", .korean, after: true) == "VS ")
+    }
+
+    @Test func codeAndAddressesInKoreanMode() throws {
+        #expect(try fixed("next.js", .korean, after: true) == "next.js ")
+        #expect(try fixed("python3", .korean, after: true) == "python3 ")
+        #expect(try fixed("node_modules", .korean, after: true) == "node_modules ")
+        #expect(try fixed("hello@example.com", .korean, after: true) == "hello@example.com ")
+        #expect(try fixed("keyboard-itdark", .korean, after: true) == "keyboard-itda가 ")
+        // Korean with a number stays.
+        #expect(try fixed("3tl", .korean, after: true) == nil)
+    }
+
+    @Test func nameAndKoreanWordTypedTogether() throws {
+        #expect(try fixed("claudezhemrk", .english, after: true) == "코드가 ")
+        // 택배가 and 경로는 are Korean through and through.
+        #expect(try fixed("xorqork", .english, after: nil) == "택배가 ")
+        #expect(try fixed("rudfhsms", .english, after: nil) == "경로는 ")
+    }
+
+    @Test func jamoWithAVowelAreNeverMeant() throws {
+        #expect(try fixed("ok", .korean, after: nil) == "ok ")
+        #expect(try fixed("PR", .korean, after: nil) == "PR ")
+    }
+
+    @Test func conversationalEndings() throws {
+        #expect(try fixed("dhody", .english, after: nil) == "왜요 ")
     }
 
     @Test func unknownNameSplitsUnlessEnglishGoesOn() throws {
@@ -63,7 +127,7 @@ struct DeciderTests {
         #expect(try fixed("ghosttydptj", .english, after: true) == "에서 ")
         // … and at the start of a message …
         #expect(try fixed("ghosttydptj", .english, after: nil) == "에서 ")
-        // … but not inside an English sentence.
+        // … but not inside an English sentence, where only a listed name splits.
         #expect(try fixed("ghosttyrk", .english, after: false) == nil)
     }
 
@@ -76,9 +140,8 @@ struct DeciderTests {
         // slack도 typed in English mode shows 님차도 in the other reading, nothing broken.
         #expect(try fixed("slackeh", .english, after: true) == "도 ")
         #expect(try fixed("figmafmf", .english, after: true) == "를 ")
-        // At the start of a message too, but not after English.
+        // At the start of a message too.
         #expect(try fixed("slackeh", .english, after: nil) == "도 ")
-        #expect(try fixed("slackeh", .english, after: false) == nil)
         // 덱은 typed on purpose stays, though `epr` is listed English.
         #expect(try fixed("eprdms", .korean, after: true) == nil)
         // A whole that is a Korean word converts whole: goeh is 해도, not go도.
