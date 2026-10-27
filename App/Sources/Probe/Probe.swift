@@ -74,10 +74,11 @@ enum Probe {
         Case(name: "다시 친 단어는 학습됨", startIn: .english, typed: "dkssudgktpdy ", expected: "dkssudgktpdy ",
              expectedSource: .english, thenType: "x", expectedAfter: "dkssudgktpdy x", pressSwitch: false,
              terminalOnly: true),
-        Case(name: "커서를 움직인 뒤 스위치 = 커서 앞 단어", startIn: .english, typed: "the dl ◀▶", expected: "the 이 ",
-             expectedSource: .korean, thenType: "", expectedAfter: "the 이 "),
-        Case(name: "되돌아가 스위치 = 그 단어만", startIn: .english, typed: "the gk ◀", expected: "the 하 ",
+        Case(name: "커서를 움직인 뒤 스위치 = 커서 앞 단어", startIn: .english, typed: "the gk ◀▶", expected: "the 하 ",
              expectedSource: .korean, thenType: "", expectedAfter: "the 하 "),
+        // Each case its own keys: the switch learns, and a learned word converts by itself.
+        Case(name: "되돌아가 스위치 = 그 단어만", startIn: .english, typed: "the tk ◀", expected: "the 사 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "the 사 "),
         Case(name: "터미널 짧은 명령어", startIn: .korean, typed: "cd ", expected: "cd ",
              expectedSource: .english, thenType: "x", expectedAfter: "cd x", pressSwitch: false, terminalOnly: true),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
@@ -98,6 +99,8 @@ enum Probe {
         ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", "안녕하세요"),
         ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", nil),
         ("영문 상태로 바르게 hello", .english, "hello", nil),
+        // Typed in the wrong mode, not sure enough to convert yet: the other reading, ⌘.
+        ("한글 상태로 hell", .korean, "hell", "hell"),
         // The caret taken back to a word: what the switch would make of it.
         ("되돌아간 영문 단어 → 한", .english, "the gk ◀", "하"),
         ("되돌아간 한글 단어 → A", .korean, "dkssud ◀", "dkssud"),

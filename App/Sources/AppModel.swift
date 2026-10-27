@@ -85,6 +85,7 @@ final class AppModel: ObservableObject {
     /// The mode before the last change, for the word typed so far when the person switches.
     private var lastMode: InputMode?
     private var checkGeneration = 0
+    private var lastGenerationBump = ""
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "app")
 
     private init() {}
@@ -195,6 +196,7 @@ final class AppModel: ObservableObject {
     /// After the key has gone on to the app: what the word being typed will become.
     private func labelAfterKey() {
         checkGeneration += 1
+        lastGenerationBump = "키"
         DispatchQueue.main.async { [self] in
             guard !isPaused, !inExcludedApp,
                   let label = session.preview(screen: inputSources.currentMode, inTerminal: ScreenText.frontmostIsTerminal)
@@ -207,17 +209,29 @@ final class AppModel: ObservableObject {
     private func caretRests() {
         preview.hide()
         checkGeneration += 1
+        lastGenerationBump = "커서 이동"
         guard showsCheck, !isPaused, !inExcludedApp else { return }
         let mine = checkGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, mine == self.checkGeneration else { return }
+            guard let self else { return }
+            guard mine == self.checkGeneration else {
+                DevTypingLog.write("되돌아가 확인 취소", ["by": self.lastGenerationBump])
+                return
+            }
             let terminal = ScreenText.frontmostIsTerminal
             let text = terminal ? nil : Self.screenAroundCaret()
-            if !terminal, text == nil { return }
-            if let label = self.session.check(screenText: text, inTerminal: terminal) {
-                self.preview.show(label)
-                DevTypingLog.write("되돌아가 말풍선", ["label": label.text, "word": self.session.checked?.keys ?? ""])
+            if !terminal, text == nil {
+                DevTypingLog.write("되돌아가 확인 안 됨", ["why": "앱이 커서 앞 글자를 안 알려 줌"])
+                return
             }
+            guard let label = self.session.check(screenText: text, inTerminal: terminal) else {
+                DevTypingLog.write("되돌아가 확인 안 됨", ["why": "커서 앞이 단어 끝이 아님",
+                                                   "before": String((text?.before ?? self.session.line.beforeCaret).suffix(12)),
+                                                   "after": String((text?.after ?? self.session.line.afterCaret).prefix(3))])
+                return
+            }
+            self.preview.show(label)
+            DevTypingLog.write("되돌아가 말풍선", ["label": label.text, "word": self.session.checked?.keys ?? ""])
         }
     }
 
@@ -298,6 +312,7 @@ final class AppModel: ObservableObject {
     private func switchPressed(at time: TimeInterval) {
         let terminal = ScreenText.frontmostIsTerminal
         checkGeneration += 1
+        lastGenerationBump = "스위치"
         let effects = session.switchPressed(at: time, inTerminal: terminal) {
             terminal ? nil : Self.screenAroundCaret()
         }
