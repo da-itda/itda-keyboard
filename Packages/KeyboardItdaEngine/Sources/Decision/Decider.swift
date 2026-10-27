@@ -26,6 +26,12 @@ public struct Decider: Sendable {
         /// In a Korean sentence, a broken word of four keys or fewer converts to English only
         /// when this common: fast Korean typing leaves broken words too.
         public var typoGuardEnglish = 1_000.0
+        /// Switching while a word is typed: from this many keys, when this many prefixes in
+        /// a row are sure (`surelyOtherLanguage`).
+        public var switchMinimumKeys = 3
+        public var switchRun = 2
+        /// Also ask that the boundary would convert the keys as they stand.
+        public var switchNeedsVerdict = false
 
         public init() {}
     }
@@ -335,6 +341,34 @@ public struct Decider: Sendable {
             return englishWords.count(form) < thresholds.knownEnglish
                 && korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece)) > thresholds.withWord
         }
+    }
+
+    /// Sure enough, before the word ends, that it is typed in the wrong mode to switch the
+    /// input source now: keys no word of this language starts with and a word of the other
+    /// does. Spec 1.2 still holds: the rest of the word is then
+    /// typed in the other mode, and the switch takes it all back.
+    public func surelyOtherLanguage(word: String, screen: InputMode, previousWasKorean: Bool?,
+                                    inTerminal: Bool) -> Bool {
+        guard word.count >= thresholds.switchMinimumKeys, cannotBeThisLanguage(word: word, screen: screen),
+              let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: "")
+        else { return false }
+        // And they start a word of the other language: a slip (ㅏㄴ드 for 만드, thsi for
+        // this) starts none.
+        let form = String(piece).lowercased()
+        switch screen {
+        case .korean:
+            guard !koreanStarts.anyWord(startingWith: Self.koreanKeys(piece)),
+                  commonEnglishStarts.anyWord(startingWith: form) || fixedEnglish.contains(where: { $0.hasPrefix(form) })
+                    || learned.contains(where: { $0.value == .english && $0.key.hasPrefix(form) })
+            else { return false }
+        case .english:
+            guard koreanStarts.anyWord(startingWith: Self.koreanKeys(piece))
+                    || learned.contains(where: { $0.value == .korean && $0.key.hasPrefix(form) })
+            else { return false }
+        }
+        guard thresholds.switchNeedsVerdict else { return true }
+        return verdict(word: word, trailing: " ", screen: screen, previousWasKorean: previousWasKorean,
+                       inTerminal: inTerminal).plan != nil
     }
 
     /// Whether the word being typed can only be the other language, from its first keys:

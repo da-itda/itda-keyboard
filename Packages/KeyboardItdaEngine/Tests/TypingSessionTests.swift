@@ -4,8 +4,11 @@ import Testing
 /// The session with the real pack: keys in, conversions and labels out.
 @Suite("Typing session")
 struct TypingSessionTests {
-    private func session() throws -> TypingSession {
-        TypingSession(decider: try #require(DeciderTests.decider))
+    /// Converting at the boundary only, unless a test says otherwise.
+    private func session(whileTyping: Bool = false) throws -> TypingSession {
+        var session = TypingSession(decider: try #require(DeciderTests.decider))
+        session.switchWhileTyping = whileTyping
+        return session
     }
 
     /// Types `keys` in `mode`, carrying out each conversion as the app would.
@@ -271,5 +274,88 @@ struct TypingSessionTests {
         var whole = try self.session()
         _ = type("dkssud", &whole, mode: .english, at: &time)
         #expect(pressSwitch(&whole, shown: .english, at: time + 0.5).effects.learned.count == 1)
+    }
+
+    /// Types `keys` from `mode` as the app would, following the switches made while typing:
+    /// the screen as it ends up, the conversions made, and the mode at the end.
+    private func typeFollowing(_ keys: String, _ session: inout TypingSession, from start: InputMode,
+                               at time: inout Double) -> (shown: String, conversions: [TypingSession.Conversion], mode: InputMode) {
+        var mode = start, committed = "", composing = "", conversions: [TypingSession.Conversion] = []
+        func commit() { committed += TypingSession.reading(composing, .korean); composing = "" }
+        for character in keys {
+            time += 0.1
+            if character == " " { commit(); committed.append(" ") }
+            else if mode == .korean { composing.append(character) }
+            else { committed.append(character) }
+            let effects = session.key(character == " " ? .boundary(" ") : .letter(character), screen: mode,
+                                      inTerminal: false, at: time)
+            guard let conversion = effects.conversion, let choice = conversion.choices.first else { continue }
+            conversions.append(conversion)
+            commit()
+            committed = String(committed.dropLast(choice.plan.deleteCount)) + choice.plan.insert
+            mode = choice.plan.target
+            composing = conversion.composeKeys
+            if conversion.kind == .automatic { session.dropWord() }
+            _ = session.finished(conversion, carried: choice)
+        }
+        commit()
+        return (committed, conversions, mode)
+    }
+
+    @Test func koreanSureBeforeItsEndSwitchesWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("dkssudgktpdy ", &session, from: .english, at: &time)
+        #expect(typed.shown == "안녕하세요 ")
+        #expect(typed.mode == .korean)
+        let first = try #require(typed.conversions.first)
+        #expect(first.kind == .whileTyping)
+        // The last syllable goes to the input method as keys, to go on composing.
+        #expect(!first.composeKeys.isEmpty)
+        #expect(first.choices.first?.plan.expectedOnScreen.count ?? 0 < "dkssudgktpdy".count)
+    }
+
+    @Test func englishSureBeforeItsEndSwitchesWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("design ", &session, from: .korean, at: &time)
+        #expect(typed.shown == "design ")
+        #expect(typed.mode == .english)
+        #expect(typed.conversions.first?.kind == .whileTyping)
+        #expect(typed.conversions.first?.composeKeys == "")
+    }
+
+    @Test func wordsTypedRightAreNotSwitchedWhileTyped() throws {
+        var time = 0.0
+        for (keys, mode) in [("dkssudgktpdy rPthr wkqdkwntpdy ", InputMode.korean),
+                             ("hello world please design the model ", .english)] {
+            var session = try session(whileTyping: true)
+            let typed = typeFollowing(keys, &session, from: mode, at: &time)
+            #expect(typed.conversions.isEmpty, "\(keys)")
+        }
+    }
+
+    @Test func theSwitchTakesBackASwitchWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("dkssudgk", &session, from: .english, at: &time)
+        #expect(typed.conversions.first?.kind == .whileTyping)
+        // Meant as typed after all: the switch flips the word back and learns it.
+        let flip = session.switchPressed(at: time + 0.5, inTerminal: false) { nil }
+        let back = try #require(flip.conversion?.choices.first { $0.screen == .korean })
+        #expect(back.plan.insert == "dkssudgk")
+        let done = session.finished(try #require(flip.conversion), carried: back)
+        #expect(done.learned.first?.meant == .english)
+    }
+
+    @Test func theSpaceJudgesASwitchedWordAsIfItWereNot() throws {
+        var time = 0.0
+        // Switched to English on the way, the particle after it still comes out Korean.
+        for (keys, meant) in [("pythondms ", "python은 "), ("macOSdyddmfh ", "macOS용으로 ")] {
+            var session = try session(whileTyping: true)
+            let typed = typeFollowing(keys, &session, from: .korean, at: &time)
+            #expect(typed.shown == meant)
+            #expect(typed.conversions.first?.kind == .whileTyping, "\(keys)")
+        }
     }
 }

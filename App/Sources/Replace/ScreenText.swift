@@ -254,7 +254,9 @@ enum ScreenText {
     private static func focusedElement() -> AXUIElement? {
         var candidates: [AXUIElement] = []
         if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
-            candidates.append(AXUIElementCreateApplication(pid))
+            let app = AXUIElementCreateApplication(pid)
+            wakeAccessibility(app, pid)
+            candidates.append(app)
         }
         candidates.append(AXUIElementCreateSystemWide())
         for owner in candidates {
@@ -268,6 +270,19 @@ enum ScreenText {
             }
         }
         return nil
+    }
+
+    nonisolated(unsafe) private static var woken = Set<pid_t>()
+
+    /// Electron apps (Obsidian, Figma, Slack, Codex …) and Chromium keep their accessibility
+    /// tree off until an assistive app asks for it, so they answer no focused element and
+    /// no caret. `AXManualAccessibility` turns it on in Electron and Chromium without the
+    /// side effects of `AXEnhancedUserInterface` (window animations). Once per process; an
+    /// app that knows nothing of it just refuses.
+    private static func wakeAccessibility(_ app: AXUIElement, _ pid: pid_t) {
+        guard !woken.contains(pid) else { return }
+        woken.insert(pid)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

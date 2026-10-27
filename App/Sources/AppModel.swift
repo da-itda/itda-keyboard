@@ -70,11 +70,19 @@ final class AppModel: ObservableObject {
             session.previewAlways = previewAlways
         }
     }
+    /// A word sure to be the other language is switched before the space.
+    @Published var switchWhileTyping = UserDefaults.standard.object(forKey: "switchWhileTyping") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(switchWhileTyping, forKey: "switchWhileTyping")
+            session.switchWhileTyping = switchWhileTyping
+        }
+    }
     /// Taking the caret back to a word shows it read in the other language.
     @Published var showsCheck = UserDefaults.standard.object(forKey: "showsCheck") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(showsCheck, forKey: "showsCheck")
             session.checkEnabled = showsCheck
+        session.switchWhileTyping = switchWhileTyping
         }
     }
     @Published var previewVertical = PreviewPlacement.current.vertical {
@@ -306,15 +314,18 @@ final class AppModel: ObservableObject {
         case .automatic: .automatic
         case .manual: .manual
         case .undo: .undo
+        case .whileTyping: .whileTyping
         }
+        // Keys typed meanwhile are held for these; a word switched while typed goes on.
+        let holds = conversion.kind == .automatic || conversion.kind == .whileTyping
         let automatic = conversion.kind == .automatic
         // After the key that asked for it has reached the app.
         DispatchQueue.main.async { [self] in
             converter.convert(kind: kind, plans: conversion.choices.map { ($0.screen, $0.plan) }, triggeredAt: started,
-                              knownScreen: conversion.knownScreen,
+                              knownScreen: conversion.knownScreen, composeKeys: conversion.composeKeys,
                               replaced: { [weak self] in
-                                  guard automatic, let self else { return }
-                                  self.session.dropWord()
+                                  guard holds, let self else { return }
+                                  if automatic { self.session.dropWord() }
                                   self.monitor.releaseHeld()
                               },
                               done: { [weak self] record, carried in

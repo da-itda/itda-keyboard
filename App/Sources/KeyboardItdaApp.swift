@@ -79,6 +79,8 @@ private struct MenuContent: View {
             Button("입력 모니터링 권한 열기…") { Permissions.openInputMonitoringSettings() }
         }
         Toggle("자동 변환", isOn: $model.automatic)
+        Toggle("확실하면 치는 중에 바로 바꾸기", isOn: $model.switchWhileTyping)
+            .disabled(!model.automatic)
         Picker("치는 중 말풍선", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
             ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
         }

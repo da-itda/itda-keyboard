@@ -218,7 +218,42 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
         if let at = looseAt(word, .korean) { firstKeysEn.add(at <= 2, count, word) }
     }
 
+    // Switching while typing, before the boundary: the first prefix at which the input
+    // source would change. A wrong one is worse than a wrong label, so it must stay near 0.
+    var switchKo = Tally(), switchEn = Tally(), switchHitKo = Tally(), switchHitEn = Tally(), switchSaved = Tally()
+    let switchMinimum = Int(ProcessInfo.processInfo.environment["SWITCH_MIN"] ?? "") ?? 3
+    let switchRun = Int(ProcessInfo.processInfo.environment["SWITCH_RUN"] ?? "") ?? 2
+    func switchAt(_ typed: String, _ screen: InputMode, _ previous: Bool?) -> Int? {
+        var run = 0
+        for length in 1...typed.count {
+            let prefix = String(typed.prefix(length))
+            guard prefix.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+            let sure = length >= switchMinimum && decider.surelyOtherLanguage(word: prefix, screen: screen, previousWasKorean: previous, inTerminal: false)
+            run = sure ? run + 1 : 0
+            if run >= switchRun { return length }
+        }
+        return nil
+    }
+    for (word, count) in try readCounts(raw.appendingPathComponent("ko/eojeol_eval.tsv")) where !markupWords.contains(word) {
+        guard let typed = TwoSetKorean.decompose(word)?.typedText else { continue }
+        let wrongly = switchAt(typed, .korean, true)
+        switchKo.add(wrongly == nil, count, "\(word) → \(wrongly.map { String(typed.prefix($0)) } ?? "")")
+        let at = switchAt(typed, .english, true)
+        switchHitKo.add(at.map { $0 < typed.count } ?? false, count, word)
+        if let at, at < typed.count { switchSaved.add(true, Double(typed.count - at) / Double(typed.count) * count, word) }
+    }
+    for (word, count) in englishWordsToTest {
+        let wrongly = switchAt(word, .english, false)
+        switchEn.add(wrongly == nil, count, "\(word) → \(wrongly.map { String(word.prefix($0)) } ?? "")")
+        switchHitEn.add(switchAt(word, .korean, false).map { $0 < word.count } ?? false, count, word)
+    }
+
     if verbose {
+        print("치는 중 전환: 바르게 칠 때 잘못 바꿈 한 \(pct(100 - switchKo.rate)) 영 \(pct(100 - switchEn.rate)) | 잘못 칠 때 마지막 키 전에 바꿈 한 \(pct(switchHitKo.rate)) 영 \(pct(switchHitEn.rate))")
+        for (title, tally) in [("치는 중 잘못 바꾼 한국어", switchKo), ("치는 중 잘못 바꾼 영어", switchEn)] {
+            print("-- \(title)")
+            for miss in tally.misses.sorted(by: { $0.1 > $1.1 }).prefix(12) { print("   \(miss.0)  ×\(Int(miss.1))") }
+        }
         print("느슨한 말풍선: 바르게 칠 때 잘못 뜸 한 \(pct(100 - looseKo.rate)) 영 \(pct(100 - looseEn.rate)) | 잘못 칠 때 마지막 키 전에 뜸 한 \(pct(looseHitKo.rate)) 영 \(pct(looseHitEn.rate))")
         print("   뜬 것 중 두 키 안에 뜸: 한 \(pct(firstKeysKo.rate)) 영 \(pct(firstKeysEn.rate))")
         for (title, tally) in [("느슨한 말풍선 잘못 뜬 한국어", looseKo), ("느슨한 말풍선 잘못 뜬 영어", looseEn)] {

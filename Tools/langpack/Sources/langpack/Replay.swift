@@ -20,7 +20,7 @@ enum Replay {
             skips.append((range[0], range[1]))
         }
         let text = try String(contentsOfFile: arguments[3], encoding: .utf8)
-        var changed: [String] = [], convertedNow: [String] = []
+        var changed: [String] = [], convertedNow: [String] = [], switchedWhileTyping: [String] = []
         var total = 0
         for line in text.split(separator: "\n") {
             guard let data = line.data(using: .utf8),
@@ -52,10 +52,24 @@ enum Replay {
                 + "  [\(verdict.reason.rawValue) \(String(format: "%.2f", verdict.margin)), 이전 \(event["previous"] as? String ?? "?")]"
             if result != then { changed.append(row + "  (그때 \(then.trimmingCharacters(in: .whitespaces)))") }
             if verdict.plan != nil { convertedNow.append(row) }
+            // Switched while typed, now: at which key, and what the word became then.
+            var run = 0
+            for length in stride(from: 1, through: keys.count, by: 1) {
+                let prefix = String(keys.prefix(length))
+                guard prefix.allSatisfy({ $0.isASCII && $0.isLetter }) else { break }
+                run = decider.surelyOtherLanguage(word: prefix, screen: screen, previousWasKorean: previous,
+                                                  inTerminal: terminal) ? run + 1 : 0
+                if run >= decider.thresholds.switchRun {
+                    switchedWhileTyping.append("\(clock) \(screenText) \(TypingSession.reading(prefix, screen))(\(prefix)) 에서 바꿈  ← \(shown)  (그때 \(then.trimmingCharacters(in: .whitespaces)))")
+                    break
+                }
+            }
         }
         print("단어 \(total)개 (학습·고치는 중 제외)")
         print("-- 그때와 달라진 것 \(changed.count)")
         changed.forEach { print("   " + $0) }
+        print("-- 치는 중에 바꾸는 것 \(switchedWhileTyping.count)")
+        switchedWhileTyping.forEach { print("   " + $0) }
         print("-- 지금 바꾸는 것 \(convertedNow.count)")
         convertedNow.forEach { print("   " + $0) }
     }

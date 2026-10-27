@@ -29,6 +29,11 @@ struct SettingsView: View {
         Form {
             Section("변환") {
                 Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
+                Toggle("확실하면 치는 중에 바로 바꾸기", isOn: $model.switchWhileTyping)
+                    .disabled(!model.automatic)
+                Text("어느 단어도 그렇게 시작하지 않는 키(dkssu → 안녀)면 띄어쓰기 전에 바꾸고 입력 소스도 바꿔, 나머지는 맞는 언어로 쳐집니다. 틀렸으면 오른쪽 ⌘로 되돌리고, 그 단어는 기억합니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("설치된 프로그램 이름 \(model.programNames.count)개 (항상 영어)") {
                 Text("이 Mac의 앱과 터미널 명령 이름입니다. 한글 상태로 쳐도 영어로 바꾸고, 영문 상태로 치면 그대로 둡니다. 조사가 붙으면 조사만 한글로 둡니다(ghostty가).")

@@ -121,6 +121,7 @@ enum Simulation {
     /// Types `sentence` and a closing space, then goes back over what is wrong.
     static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool) -> Outcome {
         var session = TypingSession(decider: decider)
+        session.switchWhileTyping = ProcessInfo.processInfo.environment["SWITCH_WHILE_TYPING"] != "0"
         var field = Field(mode: policy == .allEnglish ? .english : .korean)
         var now = 0.0
         var conversions = 0
@@ -142,6 +143,8 @@ enum Simulation {
             }
             if let choice {
                 field.replace(choice.plan)
+                // The input method composes these as the person's own keys would be.
+                field.composing = conversion.composeKeys
                 conversions += 1
                 if conversion.kind == .automatic { session.dropWord() }
             }

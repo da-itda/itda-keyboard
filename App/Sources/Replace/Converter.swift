@@ -35,6 +35,7 @@ final class Converter {
         case automatic = "자동"
         case manual = "스위치"
         case undo = "되돌리기"
+        case whileTyping = "치는 중"
     }
 
     private let inputSources: InputSources
@@ -60,10 +61,11 @@ final class Converter {
     ///   - replaced: called once the screen has been changed and the source switched, or
     ///     the attempt given up; the caller lets held keys go here.
     ///   - done: the record, and the mode and plan that were carried out (nil if none).
+    ///   - composeKeys: keys to press once the source is Korean, after the text.
     ///   - knownScreen: the plans' mode is known (read off the screen or followed from the
     ///     keys), so where the screen cannot be checked, TIS is not asked.
     func convert(kind: Kind, plans: [(InputMode, ReplacementPlan)], triggeredAt: TimeInterval,
-                 knownScreen: Bool = false, replaced: @escaping () -> Void,
+                 knownScreen: Bool = false, composeKeys: String = "", replaced: @escaping () -> Void,
                  done: @escaping (ConversionRecord, (InputMode, ReplacementPlan)?) -> Void) {
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         func finish(_ result: ConversionRecord.Result, chosen: (InputMode, ReplacementPlan)? = nil,
@@ -127,7 +129,12 @@ final class Converter {
                 // Keys held meanwhile go out once the app has taken the switch: sent at once,
                 // the next word came out in English now and then (상대로 as tkdeofh).
                 if screen != plan.target || plan.target == .korean {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { replaced() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) {
+                        // A word switched while typed: its last syllable as keys, for the
+                        // input method to compose and the next keys to join.
+                        EventPoster.keys(composeKeys)
+                        replaced()
+                    }
                 } else {
                     replaced()
                 }

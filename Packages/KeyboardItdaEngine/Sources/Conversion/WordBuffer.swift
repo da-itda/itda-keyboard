@@ -86,9 +86,15 @@ public struct WordBuffer: Sendable {
 
     /// Starts the word over as `keys`, already on screen and committed: what a conversion
     /// of the word being typed left there, which the next keys go on from.
-    public mutating func restart(with keys: String) {
+    /// - Parameter composingLast: keys at the end the Korean input method is still
+    ///   composing (a switch while typing typed them again as keys); the rest is committed.
+    public mutating func restart(with keys: String, composingLast: Int = 0) {
         reset()
         current = keys
+        if composingLast > 0 {
+            if composingLast < keys.count { breaks = [keys.count - composingLast] }
+            composing = true
+        }
     }
 
     /// The word a conversion would act on: the one being typed, else the one a boundary
@@ -124,7 +130,11 @@ public struct WordBuffer: Sendable {
 
     /// Keys of the last syllable the letters at the end compose to (3 for 각, 2 for 가 in 가가).
     private func lastSyllableLength() -> Int {
-        let run = current.dropFirst(runStart())
+        Self.lastSyllableLength(of: current.dropFirst(runStart()))
+    }
+
+    /// Keys of the last syllable `run`, all letters, composes to.
+    public static func lastSyllableLength(of run: Substring) -> Int {
         guard let all = KeyStroke.keys(typed: run) else { return 1 }
         let whole = TwoSetKorean.compose(all)
         for length in 1...all.count {
