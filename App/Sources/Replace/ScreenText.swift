@@ -81,15 +81,23 @@ enum ScreenText {
     /// Where the caret is, in global top-left coordinates, nil when the field does not say.
     /// Only the position is read.
     static func caretRect() -> CGRect? {
-        guard let focused = focusedElement(),
-              let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute),
+        caretLookup().caret
+    }
+
+    /// The caret, and why there is none: the app gave no box, or one outside the field it
+    /// is in (seen as a label at the screen's far corner, 2026-10-27), which is not trusted.
+    static func caretLookup() -> (caret: CGRect?, note: String) {
+        guard let focused = focusedElement() else { return (nil, "입력란 없음") }
+        let field = frame(of: focused)
+        guard let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute),
               CFGetTypeID(rangeRef) == AXValueGetTypeID()
-        else { return nil }
+        else { return (nil, "선택 범위 없음") }
         var selection = CFRange()
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selection) else { return nil }
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selection) else { return (nil, "선택 범위 없음") }
         // An empty range has no box in many fields; the character before it does.
         let ranges = [CFRange(location: selection.location, length: 0),
                       CFRange(location: selection.location - 1, length: 1)]
+        var rejected = ""
         for var range in ranges where range.location >= 0 {
             guard let rangeValue = AXValueCreate(.cfRange, &range) else { continue }
             var result: CFTypeRef?
@@ -98,11 +106,26 @@ enum ScreenText {
                   let result, CFGetTypeID(result) == AXValueGetTypeID()
             else { continue }
             var rect = CGRect.zero
-            guard AXValueGetValue(result as! AXValue, .cgRect, &rect), rect.height > 0 else { continue }
+            guard AXValueGetValue(result as! AXValue, .cgRect, &rect), rect.height > 0, rect.height < 200 else { continue }
             if range.length == 1 { rect = CGRect(x: rect.maxX, y: rect.minY, width: 0, height: rect.height) }
-            return rect
+            if let field, !field.insetBy(dx: -40, dy: -40).contains(CGPoint(x: rect.minX, y: rect.midY)) {
+                rejected = "입력란 밖 \(rect.integral) (입력란 \(field.integral))"
+                continue
+            }
+            return (rect, "앱이 알려 줌")
         }
-        return nil
+        return (nil, rejected.isEmpty ? "앱이 위치를 안 알려 줌" : rejected)
+    }
+
+    /// An element's frame in global top-left coordinates.
+    static func frame(of element: AXUIElement) -> CGRect? {
+        guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return nil }
+        return CGRect(origin: origin, size: extent)
     }
 
     /// Where the caret is in a terminal, found from the text around it, in global top-left
@@ -161,8 +184,13 @@ enum ScreenText {
                 while let match = row.range(of: needle, options: .backwards, range: row.startIndex..<upper) {
                     if follows(row[match.upperBound...]) {
                         let column = columns(row[..<match.upperBound]) + pending
-                        return CGRect(x: origin.x + CGFloat(column) * cell.width,
-                                      y: origin.y + CGFloat(index) * cell.height, width: 0, height: cell.height)
+                        let caret = CGRect(x: origin.x + CGFloat(column) * cell.width,
+                                           y: origin.y + CGFloat(index) * cell.height, width: 0, height: cell.height)
+                        // A cell size from another window can put it past the edge: not trusted.
+                        guard CGRect(origin: origin, size: extent).insetBy(dx: -20, dy: -20)
+                            .contains(CGPoint(x: caret.minX, y: caret.midY))
+                        else { return nil }
+                        return caret
                     }
                     upper = row.index(before: match.upperBound)
                 }

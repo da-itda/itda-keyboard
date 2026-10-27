@@ -59,21 +59,22 @@ final class PreviewPanel {
         let text = label.text, target = label.target, hintText = label.hint, anchor = label.anchor
         generation += 1
         let mine = generation
-        // Ghostty reports its text up to a second after drawing it: look again a few times
-        // before settling for the window's corner.
+        // Ghostty reports its text up to a second after drawing it: look again a few times.
+        // Where the caret cannot be found, there is no label: one at a corner of the screen
+        // says nothing about the word.
         let retries: [Double]
         if case .terminal = anchor { retries = [0, 0.15, 0.4, 0.9] } else { retries = [0] }
         func attempt(_ index: Int) {
             lookup.async { [weak self] in
-                let caret: CGRect? = switch anchor {
-                case .caret: ScreenText.caretRect()
+                let found: (caret: CGRect?, note: String) = switch anchor {
+                case .caret: ScreenText.caretLookup()
                 case let .terminal(before, after, pending):
                     ScreenText.terminalCaret(before: before, after: after, pendingColumns: pending)
+                        .map { ($0, "터미널 글자에서 찾음") } ?? (nil, "터미널 글자에서 못 찾음")
                 }
-                let window = caret == nil ? ScreenText.focusedWindowFrame() : nil
                 DispatchQueue.main.async {
                     guard let self, mine == self.generation else { return }
-                    if caret == nil, index + 1 < retries.count {
+                    if found.caret == nil, index + 1 < retries.count {
                         DispatchQueue.main.asyncAfter(deadline: .now() + retries[index + 1] - retries[index]) {
                             if mine == self.generation { attempt(index + 1) }
                         }
@@ -81,7 +82,12 @@ final class PreviewPanel {
                     }
                     self.hint.stringValue = hintText
                     self.hint.isHidden = hintText.isEmpty
-                    self.place(text, target, caret: caret, window: window)
+                    let frame = self.place(text, target, caret: found.caret)
+                    DevTypingLog.write("말풍선 위치", [
+                        "label": text, "kind": hintText.isEmpty ? "미리보기" : "되돌아가",
+                        "source": found.note, "caret": found.caret.map { "\($0.integral)" } ?? "-",
+                        "shownAt": frame.map { "\($0.integral)" } ?? "안 띄움",
+                    ])
                 }
             }
         }
@@ -93,7 +99,9 @@ final class PreviewPanel {
         panel.orderOut(nil)
     }
 
-    private func place(_ text: String, _ target: InputMode, caret: CGRect?, window: CGRect?) {
+    /// Shows the label by `caret`; nil when it is not shown.
+    @discardableResult
+    private func place(_ text: String, _ target: InputMode, caret: CGRect?) -> NSRect? {
         badge.stringValue = target == .korean ? "한" : "A"
         word.stringValue = text
         panel.setContentSize(panel.contentView!.fittingSize)
@@ -101,24 +109,23 @@ final class PreviewPanel {
 
         // Accessibility gives top-left coordinates on the primary screen; AppKit counts up
         // from its bottom.
-        guard let primary = NSScreen.screens.first?.frame else { return }
-        let topLeft: CGRect
-        if let caret {
-            topLeft = PreviewPlacement.current.frame(of: size, caret: caret)
-        } else if let window {
-            // Nothing to go on but the window: its bottom edge is near a terminal's input.
-            topLeft = CGRect(x: window.minX + 16, y: window.maxY - size.height - 12, width: size.width, height: size.height)
-        } else {
-            return hide()
+        guard let caret, let primary = NSScreen.screens.first?.frame else {
+            hide()
+            return nil
         }
+        let topLeft = PreviewPlacement.current.frame(of: size, caret: caret)
         var frame = NSRect(x: topLeft.minX, y: primary.height - topLeft.maxY, width: size.width, height: size.height)
-        // Keep it on the screen the caret is on.
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }) {
-            let visible = screen.visibleFrame
-            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        // Kept on the screen the caret is on; nowhere if the caret is on none.
+        let caretPoint = NSPoint(x: caret.minX, y: primary.height - caret.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(caretPoint) }) else {
+            hide()
+            return nil
         }
+        let visible = screen.visibleFrame
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
         panel.setFrameOrigin(frame.origin)
         panel.orderFrontRegardless()
+        return frame
     }
 }
