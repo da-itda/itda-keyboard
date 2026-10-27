@@ -23,4 +23,28 @@ public struct Lexicon: Sendable {
     }
 
     public var size: Int { counts.count }
+
+    /// Every word, sorted, for looking up by how a word starts.
+    public func sortedWords() -> [String] {
+        counts.keys.sorted()
+    }
+}
+
+/// Words in order, to tell whether any of them starts a certain way: no English word
+/// starts with dk, gk or tj, the keys of 아, 하, 서.
+public struct WordStarts: Sendable {
+    private let words: [String]
+
+    public init(_ words: [String]) {
+        self.words = words
+    }
+
+    public func anyWord(startingWith prefix: String) -> Bool {
+        var low = 0, high = words.count
+        while low < high {
+            let middle = (low + high) / 2
+            if words[middle] < prefix { low = middle + 1 } else { high = middle }
+        }
+        return low < words.count && words[low].hasPrefix(prefix)
+    }
 }

@@ -49,7 +49,7 @@ final class AppModel: ObservableObject {
         var label: String {
             switch self {
             case .off: "끔"
-            case .mistyped: "잘못 치는 것 같을 때만"
+            case .mistyped: "잘못 치는 것 같을 때만 (첫 키부터 판단)"
             case .always: "항상 (첫 키부터 다른 언어 읽기)"
             }
         }

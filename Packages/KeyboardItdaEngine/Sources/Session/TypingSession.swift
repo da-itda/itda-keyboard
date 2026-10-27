@@ -485,6 +485,11 @@ public struct TypingSession: Sendable {
             guard previewEnabled, checked == nil, let screen else { return nil }
             return liveReading(current, screen: screen, inTerminal: inTerminal)
         }
+        // From the first key: keys that cannot be this language (ㅔ for p, dk for 아).
+        if previewEnabled, editing == nil, checked == nil, let screen, let decider,
+           decider.cannotBeThisLanguage(word: current, screen: screen) {
+            return liveReading(current, screen: screen, inTerminal: inTerminal)
+        }
         guard previewEnabled, automatic, editing == nil, checked == nil, current.count >= 3, var decider,
               let screen,
               let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
@@ -508,8 +513,10 @@ public struct TypingSession: Sendable {
             return Label(text: result, target: plan.target, hint: "", anchor: anchor)
         }
         // Not sure enough to convert, but it reads like the other language: show what the
-        // keys say there; the switch takes it (two prefixes in a row, from three keys: words
-        // typed right show it 0.00% of the time, `langpack eval`, 2026-10-27).
+        // keys say there; the switch takes it (two prefixes in a row, from three keys, or
+        // keys no word of this language starts with, from the first: words typed right show
+        // it 0.00% of the time; 96% of Korean typed in English mode and 74% the other way
+        // show it before their last key, `langpack eval`, 2026-10-27).
         if mistypedRun >= 2, let plan = ManualConversion.plan(word: current, trailing: "", screen: screen) {
             let other = String(onScreen.dropLast(plan.deleteCount)) + plan.insert
             return Label(text: other, target: plan.target, hint: "⌘", anchor: anchor)

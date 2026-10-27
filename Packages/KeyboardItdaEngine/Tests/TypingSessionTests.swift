@@ -105,6 +105,31 @@ struct TypingSessionTests {
         #expect(session.preview(screen: .english, inTerminal: false)?.text == "아")
     }
 
+    @Test func wrongModeShowsFromTheFirstKeys() throws {
+        // ㅔ (p) in Korean mode: no Korean word starts with a vowel key.
+        var korean = try session()
+        _ = korean.key(.letter("p"), screen: .korean, inTerminal: false, at: 1)
+        #expect(korean.preview(screen: .korean, inTerminal: false)?.text == "p")
+        // dk (아) in English mode: no English word starts so.
+        var english = try session()
+        _ = english.key(.letter("d"), screen: .english, inTerminal: false, at: 1)
+        _ = english.key(.letter("k"), screen: .english, inTerminal: false, at: 1.1)
+        // dk may be listed; dks (안) is not.
+        _ = english.key(.letter("s"), screen: .english, inTerminal: false, at: 1.2)
+        #expect(english.preview(screen: .english, inTerminal: false)?.text == "안")
+        // Typed right: ㅇ, 아, 안 show nothing; ㅠ alone (chat) neither.
+        var right = try session()
+        var shown = false
+        for character in "dks" {
+            _ = right.key(.letter(character), screen: .korean, inTerminal: false, at: 2)
+            if right.preview(screen: .korean, inTerminal: false) != nil { shown = true }
+        }
+        #expect(!shown)
+        var chat = try session()
+        _ = chat.key(.letter("b"), screen: .korean, inTerminal: false, at: 3)
+        #expect(chat.preview(screen: .korean, inTerminal: false) == nil)
+    }
+
     @Test func bracketEndsAWord() throws {
         var session = try session()
         var time = 0.0

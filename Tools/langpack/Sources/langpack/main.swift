@@ -191,10 +191,15 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
     // The looser label: shown while a word looks typed in the wrong mode, two prefixes in
     // a row from three keys.
     var looseKo = Tally(), looseEn = Tally(), looseHitKo = Tally(), looseHitEn = Tally()
+    var firstKeysKo = Tally(), firstKeysEn = Tally()
+    let early = ProcessInfo.processInfo.environment["LABEL_EARLY"] != "0"
     func looseAt(_ typed: String, _ screen: InputMode) -> Int? {
         var run = 0
-        for length in stride(from: 3, through: typed.count, by: 1) {
-            run = decider.looksMistyped(word: String(typed.prefix(length)), screen: screen) ? run + 1 : 0
+        for length in stride(from: 1, through: typed.count, by: 1) {
+            let prefix = String(typed.prefix(length))
+            if early, decider.cannotBeThisLanguage(word: prefix, screen: screen) { return length }
+            guard length >= 3 else { continue }
+            run = decider.looksMistyped(word: prefix, screen: screen) ? run + 1 : 0
             if run >= 2 { return length }
         }
         return nil
@@ -204,15 +209,18 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
         let shown = looseAt(typed, .korean)
         looseKo.add(shown == nil, count, "\(word) → \(shown.map { String(typed.prefix($0)) } ?? "")")
         if typed.count > 3 { looseHitKo.add(looseAt(typed, .english).map { $0 < typed.count } ?? false, count, word) }
+        if let at = looseAt(typed, .english) { firstKeysKo.add(at <= 2, count, word) }
     }
     for (word, count) in englishWordsToTest {
         let shown = looseAt(word, .english)
         looseEn.add(shown == nil, count, "\(word) → \(shown.map { String(word.prefix($0)) } ?? "")")
         if word.count > 3 { looseHitEn.add(looseAt(word, .korean).map { $0 < word.count } ?? false, count, word) }
+        if let at = looseAt(word, .korean) { firstKeysEn.add(at <= 2, count, word) }
     }
 
     if verbose {
         print("느슨한 말풍선: 바르게 칠 때 잘못 뜸 한 \(pct(100 - looseKo.rate)) 영 \(pct(100 - looseEn.rate)) | 잘못 칠 때 마지막 키 전에 뜸 한 \(pct(looseHitKo.rate)) 영 \(pct(looseHitEn.rate))")
+        print("   뜬 것 중 두 키 안에 뜸: 한 \(pct(firstKeysKo.rate)) 영 \(pct(firstKeysEn.rate))")
         for (title, tally) in [("느슨한 말풍선 잘못 뜬 한국어", looseKo), ("느슨한 말풍선 잘못 뜬 영어", looseEn)] {
             print("-- \(title)")
             for miss in tally.misses.sorted(by: { $0.1 > $1.1 }).prefix(12) { print("   \(miss.0)  ×\(Int(miss.1))") }

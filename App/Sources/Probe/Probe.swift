@@ -100,9 +100,9 @@ enum Probe {
 
     private static var previewCases: [(name: String, startIn: InputMode, typed: String, label: String?)] { [
         ("한글 상태로 claude가", .korean, "clauderk", "claude가"),
-        // With 항상 on (Settings), the first key already shows: ㅔ → p; a terminal finds it
-        // from where the line started before.
-        ("첫 키 (항상 모드)", .korean, "p", always ? "p" : nil),
+        // The first key already shows: no Korean word starts with ㅔ, so it is p; a terminal
+        // finds it from where the line started before.
+        ("첫 키 ㅔ → p", .korean, "p", "p"),
         ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", "안녕하세요"),
         ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", always ? "dkssudgktpdy" : nil),
         ("영문 상태로 바르게 hello", .english, "hello", always ? "ㅗ디ㅣㅐ" : nil),

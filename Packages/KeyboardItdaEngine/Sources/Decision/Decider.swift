@@ -76,11 +76,15 @@ public struct Decider: Sendable {
                                                 "bc", "fg", "bg", "wc", "rg", "jq"]
     public var thresholds = Thresholds()
 
+    /// How English words start, for telling from two keys that a word is no English.
+    public var englishStarts: WordStarts
+
     public init(korean: KeyModel, english: KeyModel, koreanWords: Lexicon, englishWords: Lexicon) {
         self.korean = korean
         self.english = english
         self.koreanWords = koreanWords
         self.englishWords = englishWords
+        englishStarts = WordStarts(englishWords.sortedWords())
     }
 
     /// - Parameters:
@@ -264,6 +268,36 @@ public struct Decider: Sendable {
             else { return false }
             return englishWords.count(form) < thresholds.knownEnglish
                 && korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece)) > thresholds.withWord
+        }
+    }
+
+    /// Whether the word being typed can only be the other language, from its first keys:
+    /// in Korean mode a vowel key with no consonant before it (no Korean word starts so:
+    /// ㅔ is p), in English mode keys no English word starts with that read as Korean
+    /// syllables (dk is 아). The chat vowels ㅠ, ㅜ, ㅡ alone or repeated do not count.
+    public func cannotBeThisLanguage(word: String, screen: InputMode) -> Bool {
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: ""),
+              let keys = KeyStroke.keys(typed: piece)
+        else { return false }
+        let form = String(piece).lowercased()
+        if learned[form] == screen { return false }
+        let reading = TwoSetKorean.compose(keys)
+        switch screen {
+        case .korean:
+            guard reading.contains(where: Self.isVowelJamo) else { return false }
+            let lone = reading.filter(ManualConversion.isLoneJamo)
+            if Set(lone).count == 1, lone.count == reading.count, "ㅠㅜㅡ".contains(lone.first!) { return false }
+            return true
+        case .english:
+            guard piece.count >= 2, !piece.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }),
+                  !reading.contains(where: Self.isVowelJamo)
+            else { return false }
+            // A consonant at the end may start the next syllable; any other lone jamo is no
+            // Korean either.
+            var settled = reading
+            if let last = settled.last, ManualConversion.isLoneJamo(last) { settled.removeLast() }
+            guard !settled.isEmpty, !settled.contains(where: ManualConversion.isLoneJamo) else { return false }
+            return !englishStarts.anyWord(startingWith: form)
         }
     }
 
