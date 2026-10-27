@@ -20,3 +20,7 @@ data/.venv/bin/python -I Tools/langdata/export_wordfreq_en.py data/raw/en
 swift run -c release --package-path Tools/langpack langpack build data/raw LangPacks/ko-en
 swift run -c release --package-path Tools/langpack langpack eval LangPacks/ko-en data/raw
 ```
+
+## en.dict
+
+macOS `/usr/share/dict/words`(Webster's Second International, 1934, 퍼블릭 도메인)에서 끝이 조사 키로 읽히는 단어(york, dark, network 등 486개)만 소문자로 뽑은 목록. 이 단어들은 조사로 나누지 않는다. 만들기: `langpack dictwords LangPacks/ko-en/en.dict`.
