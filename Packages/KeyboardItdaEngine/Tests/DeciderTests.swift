@@ -67,6 +67,18 @@ struct DeciderTests {
         #expect(try fixed("ghosttyrk", .english, after: nil, learned: ["ghostty": .english]) == "가 ")
     }
 
+    @Test func particleAfterANameThatAlsoReadsAsKorean() throws {
+        // slack도 typed in English mode shows 님차도 in the other reading, nothing broken.
+        #expect(try fixed("slackeh", .english, after: true) == "도 ")
+        #expect(try fixed("figmafmf", .english, after: true) == "를 ")
+        // Without Korean before, it is left for the switch.
+        #expect(try fixed("slackeh", .english, after: nil) == nil)
+        // 덱은 typed on purpose stays, though `epr` is listed English.
+        #expect(try fixed("eprdms", .korean, after: true) == nil)
+        // A whole that is a Korean word converts whole: goeh is 해도, not go도.
+        #expect(try fixed("goeh", .english, after: true) == "해도 ")
+    }
+
     @Test func learnedWordFollowsThePerson() throws {
         #expect(try fixed("figma", .english, learned: ["figma": .english]) == nil)
         #expect(try fixed("rk", .english, learned: ["rk": .korean]) == "가 ")

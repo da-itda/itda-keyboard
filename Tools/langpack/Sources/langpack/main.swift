@@ -189,18 +189,21 @@ case "eval":
         _ = try evaluate(pack: pack, raw: raw, decider: decider, verbose: true)
     }
 case "try":
-    // langpack try <pack> english|korean words…  — verdicts for a typed sentence, word by word
+    // langpack try <pack> english|korean [--after-korean] words…  — verdicts for a typed
+    // sentence, word by word; --after-korean starts it as if a Korean word came before.
     let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
     let screen: InputMode = arguments[3] == "korean" ? .korean : .english
-    var previousKorean: Bool? = nil
+    let afterKorean = arguments.count > 4 && arguments[4] == "--after-korean"
+    var previousKorean: Bool? = afterKorean ? true : nil
     var output: [String] = []
-    for raw in arguments.dropFirst(4) {
+    for raw in arguments.dropFirst(afterKorean ? 5 : 4) {
         var word = raw
         var trailing = " "
         if let last = word.last, ",!?".contains(last) { trailing = String(last) + " "; word.removeLast() }
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen, previousWasKorean: previousKorean)
         let shown = verdict.plan.map { plan -> String in
-            let kept = String((word + trailing).dropLast(plan.deleteCount))
+            let onScreen = screen == .english ? word : TwoSetKorean.compose(KeyStroke.keys(typed: word) ?? [])
+            let kept = String((onScreen + trailing).dropLast(plan.deleteCount))
             return kept + plan.insert
         } ?? (screen == .english ? word + trailing : TwoSetKorean.compose(KeyStroke.keys(typed: word) ?? []) + trailing)
         output.append(shown)

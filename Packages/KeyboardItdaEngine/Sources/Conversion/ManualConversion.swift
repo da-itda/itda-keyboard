@@ -31,7 +31,10 @@ public enum ManualConversion {
     ///   - word: the key buffer as US-typed text.
     ///   - trailing: what was typed after the word (a space), kept as it is.
     ///   - screen: the input mode the word was typed in, so what the screen shows.
-    public static func plan(word: String, trailing: String, screen: InputMode) -> ReplacementPlan? {
+    ///   - splitParticle: split off a particle even though the whole reads as Korean
+    ///     (slackeh, 님차도); the decision engine knows when the head is English.
+    public static func plan(word: String, trailing: String, screen: InputMode,
+                            splitParticle: Bool = false) -> ReplacementPlan? {
         guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return nil }
@@ -39,7 +42,7 @@ public enum ManualConversion {
         let korean = TwoSetKorean.compose(keys)
         // A capital off the seven double-jamo keys was typed for English (DNAdml → DNA의).
         let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
-        let split = korean.contains(where: isLoneJamo) || englishCapital
+        let split = splitParticle || korean.contains(where: isLoneJamo) || englishCapital
             ? JosaSplitter.candidates(typed: String(piece)).first
             : nil
 

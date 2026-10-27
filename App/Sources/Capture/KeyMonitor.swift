@@ -129,7 +129,10 @@ final class KeyMonitor {
         if isPaused || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
             || flags.contains(.maskAlphaShift) {
             buffer.reset()
-            onContextLost?()
+            // ⌃Space switches the input source: a new word starts, but the sentence goes on,
+            // and the word before still tells whether a particle may follow (ghostty가).
+            let switchesSource = keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand)
+            if !switchesSource { onContextLost?() }
             return pass
         }
 

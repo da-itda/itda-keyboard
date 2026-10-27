@@ -58,6 +58,10 @@ enum Probe {
              expectedSource: .korean, thenType: "gk", expectedAfter: "한글 상대로 하", pressSwitch: false),
         Case(name: "문장", startIn: .english, typed: "apsbqk zlqhem dkdlzhsdml ", expected: "메뉴바 키보드 아이콘의 ",
              expectedSource: .korean, thenType: "", expectedAfter: "메뉴바 키보드 아이콘의 ", pressSwitch: false),
+        Case(name: "⌃Space 뒤 이름+조사", startIn: .korean, typed: "dkssud ⇄ghosttyrk ", expected: "안녕 ghostty가 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 ghostty가 하", pressSwitch: false),
+        Case(name: "한글로도 읽히는 이름+조사", startIn: .korean, typed: "dkssud ⇄slackeh ", expected: "안녕 slack도 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 slack도 하", pressSwitch: false),
         Case(name: "놓친 단어는 스위치", startIn: .english, typed: "ghosttydptj ", expected: "ghostty에서 ",
              expectedSource: .korean, thenType: "", expectedAfter: "ghostty에서 "),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
@@ -292,6 +296,12 @@ enum Probe {
     @MainActor
     private static func type(_ text: String) async throws {
         for character in text {
+            // ⇄ presses the system's input source shortcut (⌃Space), as a person would.
+            if character == "⇄" {
+                try press(kVK_Space, flags: .maskControl)
+                try await pause(150)
+                continue
+            }
             guard let key = USKeyboard.key(for: character) else { throw Stop(reason: "모르는 글자 \(character)") }
             try press(key.keyCode, flags: key.shift ? .maskShift : [])
             try await pause(15)

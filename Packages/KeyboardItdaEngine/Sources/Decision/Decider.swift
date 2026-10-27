@@ -69,7 +69,8 @@ public struct Decider: Sendable {
         guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return Verdict(plan: nil, reason: .notALetterWord, margin: 0) }
-        let plan = { ManualConversion.plan(word: word, trailing: trailing, screen: screen) }
+        var splitParticle = false
+        let plan = { ManualConversion.plan(word: word, trailing: trailing, screen: screen, splitParticle: splitParticle) }
         let englishForm = String(piece).lowercased()
         let koreanForm = TwoSetKorean.compose(keys)
         let margin = korean.score(KeyModel.koreanKeys(piece)) - english.score(KeyModel.englishKeys(piece))
@@ -101,6 +102,17 @@ public struct Decider: Sendable {
             if evidence == .known || (evidence == .pattern && previousWasKorean == true) {
                 return verdict(true, .particle)
             }
+        }
+        // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
+        // English head, Korean before, and a whole that is a word in neither list. On a
+        // Korean screen the head must also look English by its keys: 덱은 is not epr은.
+        if !broken, previousWasKorean == true, english < thresholds.knownEnglish,
+           koreanCount < thresholds.commonKorean,
+           let split = JosaSplitter.candidates(typed: String(piece)).first,
+           split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,
+           screen == .english || englishMargin(split.head) > thresholds.withWord {
+            splitParticle = true
+            return verdict(true, .particle)
         }
 
         switch screen {
@@ -138,7 +150,11 @@ public struct Decider: Sendable {
         // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
         if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return .known }
         guard head.count >= 2 else { return .none }
-        let margin = english.score(KeyModel.englishKeys(head)) - korean.score(KeyModel.koreanKeys(head))
-        return margin > thresholds.withWord ? .pattern : .none
+        return englishMargin(head) > thresholds.withWord ? .pattern : .none
+    }
+
+    /// English score minus Korean score of `keys`, nats per key.
+    private func englishMargin(_ keys: String) -> Double {
+        english.score(KeyModel.englishKeys(keys)) - korean.score(KeyModel.koreanKeys(keys))
     }
 }
