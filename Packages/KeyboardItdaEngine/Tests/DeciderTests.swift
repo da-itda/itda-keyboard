@@ -124,6 +124,22 @@ struct DeciderTests {
         #expect(try fixed("swl", .korean, after: true) == nil)           // ㄴ지
     }
 
+    @Test func programNamesAreFixedEnglish() throws {
+        var decider = try #require(Self.decider)
+        let taken = decider.fix(["Ghostty", "KakaoTalk", "rkfk", "obsidian"])
+        // rkfk spells 가라: left out.
+        #expect(taken == ["ghostty", "kakaotalk", "obsidian"])
+        func fixed(_ word: String, _ screen: InputMode, after: Bool?) -> String? {
+            decider.verdict(word: word, trailing: " ", screen: screen, previousWasKorean: after).plan?.insert
+        }
+        // Typed in Korean mode it comes back; in English mode it stays, even inside English.
+        #expect(fixed("ghostty", .korean, after: true) == "ghostty ")
+        #expect(fixed("kakaotalk", .english, after: true) == nil)
+        // With a particle, even after English, and the particle stays Korean.
+        #expect(fixed("ghosttyrk", .english, after: false) == "가 ")
+        #expect(fixed("obsidiandp", .english, after: nil) == "에 ")
+    }
+
     @Test func conversationalEndings() throws {
         #expect(try fixed("dhody", .english, after: nil) == "왜요 ")
     }

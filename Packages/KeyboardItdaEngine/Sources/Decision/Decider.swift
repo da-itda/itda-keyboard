@@ -47,6 +47,7 @@ public struct Decider: Sendable {
         case conversational = "대화체 어미"
         case token = "기호 낀 영어"
         case mixed = "영어+한국어"
+        case installed = "설치된 프로그램"
     }
 
     public struct Verdict: Sendable {
@@ -65,6 +66,26 @@ public struct Decider: Sendable {
     /// Two-key shell commands, converted in a terminal although they are short: ㅊㅇ there
     /// is `cd`. Only ones whose keys never read as Korean in use: not ㅅㄱ (tr, 수고) or
     /// ㄹㅇ (fd, 레알), nor rm (그) or du (여).
+    /// Names of programs on this Mac (Ghostty, KakaoTalk, flutterflow, brew commands):
+    /// always English, as if learned, unless the switch taught otherwise. Set with `fix`.
+    public private(set) var fixedEnglish: Set<String> = []
+
+    /// Takes program names as fixed English, leaving out any whose keys spell a common
+    /// Korean word (a program called `rkfk` would take 가라 away).
+    /// - Returns: the names taken.
+    @discardableResult
+    public mutating func fix(_ names: some Sequence<String>) -> Set<String> {
+        fixedEnglish = Set(names.map { $0.lowercased() }.filter { name in
+            guard name.count >= 3, name.allSatisfy({ $0.isASCII && $0.isLetter }),
+                  let strokes = KeyStroke.keys(typed: name)
+            else { return false }
+            let reading = TwoSetKorean.compose(strokes)
+            return reading.contains(where: ManualConversion.isLoneJamo)
+                || koreanWords.count(reading) < thresholds.commonKorean
+        })
+        return fixedEnglish
+    }
+
     /// Two-letter English written in lower case that the English list leaves out because
     /// its keys spell common Korean (`co` 채, `fl` 리): never the short Korean rule's.
     public var shortEnglish: Set<String> = ["co", "ep", "du", "fl", "fm", "au", "ch", "cl", "cp", "gb", "xl",
@@ -118,6 +139,7 @@ public struct Decider: Sendable {
         }
 
         if let meant = learned[englishForm] { return verdict(meant != screen, .learned) }
+        if fixedEnglish.contains(englishForm) { return verdict(screen == .korean, .installed) }
 
         let english = englishWords.count(englishForm)
         let koreanCount = koreanWords.count(koreanForm)
@@ -482,7 +504,8 @@ public struct Decider: Sendable {
     /// acronym (known), or only keys that look English (pattern).
     private func englishEvidence(_ head: String) -> Evidence {
         let form = head.lowercased()
-        if learned[form] == .english || englishWords.count(form) >= thresholds.knownEnglish { return .known }
+        if learned[form] == .english || fixedEnglish.contains(form)
+            || englishWords.count(form) >= thresholds.knownEnglish { return .known }
         // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
         if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return .known }
         guard head.count >= 2 else { return .none }

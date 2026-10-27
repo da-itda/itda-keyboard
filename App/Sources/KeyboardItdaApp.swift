@@ -11,6 +11,15 @@ enum Entry {
         if CommandLine.arguments.contains("--probe") { return Probe.run() }
         if CommandLine.arguments.contains("--probe-switch") { return SwitchProbe.run() }
         if CommandLine.arguments.contains("--probe-inject") { return InjectProbe.run() }
+        if CommandLine.arguments.contains("--probe-programs") {
+            var decider = try! LanguagePack.load()
+            let names = ProgramNames.scan()
+            let taken = decider.fix(names)
+            print("읽은 이름 \(names.count)개, 고정 \(taken.count)개")
+            print("고정:", taken.sorted().joined(separator: " "))
+            print("뺌(흔한 한국어로 읽힘):", names.subtracting(taken).filter { $0.count >= 3 }.sorted().joined(separator: " "))
+            return
+        }
         if CommandLine.arguments.contains("--probe-caret") {
             let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
             print("\(app) caret \(ScreenText.caretRect().map { "\($0)" } ?? "없음") window \(ScreenText.focusedWindowFrame().map { "\($0)" } ?? "없음")")

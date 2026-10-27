@@ -23,11 +23,40 @@ enum SettingsWindow {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @State private var newWord = ""
 
     var body: some View {
         Form {
             Section("변환") {
                 Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
+            }
+            Section("설치된 프로그램 이름 \(model.programNames.count)개 (항상 영어)") {
+                Text("이 Mac의 앱과 터미널 명령 이름입니다. 한글 상태로 쳐도 영어로 바꾸고, 영문 상태로 치면 그대로 둡니다. 조사가 붙으면 조사만 한글로 둡니다(ghostty가).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)], alignment: .leading, spacing: 4) {
+                        ForEach(model.programNames, id: \.self) { name in
+                            HStack(spacing: 4) {
+                                Text(name).lineLimit(1)
+                                Button {
+                                    model.excludeProgramName(name)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("이 이름은 고정하지 않기")
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 140)
+                HStack {
+                    TextField("직접 추가 (영어 단어)", text: $newWord)
+                        .onSubmit { model.addEnglishWord(newWord); newWord = "" }
+                    Button("추가") { model.addEnglishWord(newWord); newWord = "" }
+                    Button("다시 읽기") { model.readProgramNames() }
+                }
             }
             Section("학습한 단어 \(model.learnedList.count)개") {
                 if model.learnedList.isEmpty {
@@ -98,8 +127,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize()
+        .frame(width: 480, height: 720)
     }
 }
 

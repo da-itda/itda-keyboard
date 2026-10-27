@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: ConversionRecord?
     @Published private(set) var packLoaded = false
     @Published private(set) var learnedCount = 0
+    /// Program names on this Mac taken as fixed English, for Settings.
+    @Published private(set) var programNames: [String] = []
     /// What the switch taught, for Settings: keys, the language meant, how it reads.
     @Published private(set) var learnedList: [LearnedEntry] = []
     /// The frontmost app is a remote desktop or a virtual machine: nothing is converted.
@@ -188,6 +190,7 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     AppModel.shared.session.decider = decider
                     AppModel.shared.dropLearnedNotWorthKeeping()
+                    AppModel.shared.readProgramNames()
                     AppModel.shared.packLoaded = true
                     AppModel.shared.log.notice("language pack loaded in \(seconds, format: .fixed(precision: 2)) s")
                 }
@@ -353,6 +356,39 @@ final class AppModel: ObservableObject {
         learned.learn(keys, meant: meant)
         learnedChanged()
         log.info("learned a word (\(self.learnedCount) in all)")
+    }
+
+    /// Reads the program names off the disk and fixes them as English.
+    func readProgramNames() {
+        Task.detached(priority: .utility) {
+            let names = ProgramNames.scan()
+            await MainActor.run { AppModel.shared.applyProgramNames(names) }
+        }
+    }
+
+    private var scannedProgramNames: Set<String> = []
+
+    private func applyProgramNames(_ names: Set<String>) {
+        scannedProgramNames = names
+        let excluded = Set(UserDefaults.standard.stringArray(forKey: "programNamesExcluded") ?? [])
+        let taken = session.decider?.fix(names.subtracting(excluded)) ?? []
+        programNames = taken.sorted()
+        log.info("program names: \(taken.count) fixed English of \(names.count)")
+    }
+
+    /// Takes a program name out of the fixed list (it stays out after the next scan).
+    func excludeProgramName(_ name: String) {
+        var excluded = UserDefaults.standard.stringArray(forKey: "programNamesExcluded") ?? []
+        excluded.append(name)
+        UserDefaults.standard.set(excluded, forKey: "programNamesExcluded")
+        applyProgramNames(scannedProgramNames)
+    }
+
+    /// A word the person adds by hand: always English, as a learned word.
+    func addEnglishWord(_ word: String) {
+        let keys = word.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !keys.isEmpty, keys.allSatisfy({ $0.isASCII && $0.isLetter }) else { return }
+        remember(keys, meant: .english)
     }
 
     /// Learned words the switch would not teach now go (see TypingSession).
