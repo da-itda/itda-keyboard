@@ -1,0 +1,88 @@
+import AppKit
+import SwiftUI
+
+/// The settings window. A plain window rather than a SwiftUI Settings scene: a menu bar
+/// app has no app menu to reach one, and it must come to the front over the app in use.
+@MainActor
+enum SettingsWindow {
+    private static var window: NSWindow?
+
+    static func open(model: AppModel) {
+        if window == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            window.title = "keyboard-itda 설정"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("변환") {
+                Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
+            }
+            Section("입력 중 미리보기") {
+                Toggle("띄어쓰기에서 바뀔 결과를 커서 옆에 보여 주기", isOn: $model.showsPreview)
+                Picker("세로", selection: $model.previewVertical) {
+                    ForEach(PreviewPlacement.Vertical.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!model.showsPreview)
+                Picker("가로", selection: $model.previewHorizontal) {
+                    ForEach(PreviewPlacement.Horizontal.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!model.showsPreview)
+                PlacementSample(placement: PreviewPlacement(vertical: model.previewVertical,
+                                                            horizontal: model.previewHorizontal))
+                    .opacity(model.showsPreview ? 1 : 0.4)
+                Text("터미널(Ghostty 등)은 커서 위치를 알려 주지 않아, 방금 친 글자를 화면에서 찾아 위치를 정합니다. 못 찾으면 창 왼쪽 아래에 뜹니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize()
+    }
+}
+
+/// A line of text with a caret and the label where the chosen placement puts it.
+private struct PlacementSample: View {
+    let placement: PreviewPlacement
+
+    var body: some View {
+        let caret = CGRect(x: 150, y: 44, width: 0, height: 18)
+        let label = placement.frame(of: CGSize(width: 82, height: 20), caret: caret)
+        ZStack(alignment: .topLeading) {
+            Text("오늘은 치명ㄷ가")
+                .font(.system(size: 14))
+                .frame(width: 150, height: 18, alignment: .trailing)
+                .offset(x: 0, y: caret.minY)
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(width: 2, height: caret.height)
+                .offset(x: caret.minX, y: caret.minY)
+            HStack(spacing: 5) {
+                Text("한").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                Text("claude가").font(.system(size: 12, weight: .medium))
+            }
+            .frame(width: label.width, height: label.height)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .shadow(radius: 1)
+            .offset(x: label.minX, y: label.minY)
+        }
+        .frame(width: 300, height: 106, alignment: .topLeading)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+    }
+}

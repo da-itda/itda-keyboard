@@ -34,6 +34,12 @@ final class AppModel: ObservableObject {
             if !showsPreview { preview.hide() }
         }
     }
+    @Published var previewVertical = PreviewPlacement.current.vertical {
+        didSet { PreviewPlacement.current.vertical = previewVertical }
+    }
+    @Published var previewHorizontal = PreviewPlacement.current.horizontal {
+        didSet { PreviewPlacement.current.horizontal = previewHorizontal }
+    }
     @Published var checkScreen = true {
         didSet { converter.checkScreen = checkScreen }
     }
@@ -60,6 +66,11 @@ final class AppModel: ObservableObject {
     /// The last automatic conversion, undone by the switch while nothing else was typed.
     private var lastAutomatic: (word: String, trailing: String, screen: InputMode, plan: ReplacementPlan,
                                 typedCount: Int, at: TimeInterval)?
+    /// Set by Backspace straight after an automatic conversion: the person is going back
+    /// over what the app did, so the next word is left as typed, and if it is the same
+    /// keys again, that is learned (spec 10.1 item 4). Keys of the converted word, its mode.
+    private var editingAfterAutomatic: (keys: String, screen: InputMode)?
+    private var backspacesSinceAutomatic = 0
     /// The converter's own input source switches must not reset the buffer.
     private var ignoreSourceChangesUntil: TimeInterval = 0
     /// A word ended by a space stays convertible by the switch this long. Spec 7 uses one
@@ -74,7 +85,11 @@ final class AppModel: ObservableObject {
         monitor.screenMode = { [inputSources] in inputSources.currentMode }
         monitor.onConvert = { [weak self] triggeredAt in self?.switchPressed(at: triggeredAt) }
         monitor.onWordEnded = { [weak self] word, trailing in self?.wordEnded(word, trailing) ?? false }
-        monitor.onContextLost = { [weak self] in self?.previousWasKorean = nil }
+        monitor.onContextLost = { [weak self] in
+            self?.previousWasKorean = nil
+            self?.editingAfterAutomatic = nil
+        }
+        monitor.onBackspace = { [weak self] in self?.backspacePressed() }
         // After the key has gone on to the app.
         monitor.onWordChanged = { [weak self] current in
             DispatchQueue.main.async { self?.wordChanged(current) }
@@ -145,6 +160,19 @@ final class AppModel: ObservableObject {
             previousWasKorean = inputSources.currentMode.map { $0 == .korean }
             return false
         }
+        if let editing = editingAfterAutomatic {
+            // Going back over a conversion: leave this word as typed. Typing the original
+            // keys again says the conversion was wrong.
+            editingAfterAutomatic = nil
+            previousWasKorean = screen == .korean
+            let keys = ManualConversion.convertiblePiece(of: word, trailing: trailing).map { $0.piece.lowercased() }
+            let retyped = keys == editing.keys && screen == editing.screen
+            if retyped { remember(editing.keys, meant: editing.screen) }
+            DecisionLog.append(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
+                               screen: screen == .korean ? "한" : "영", keys: word.count, previous: "-",
+                               reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false)
+            return false
+        }
         decider.learned = learned.entries
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
                                       previousWasKorean: previousWasKorean)
@@ -157,6 +185,9 @@ final class AppModel: ObservableObject {
 
         let typedCount = monitor.typedCount
         let started = ProcessInfo.processInfo.systemUptime
+        // Recorded now, not when the check after it is done: a Backspace may come first.
+        lastAutomatic = (word, trailing, screen, plan, typedCount, started)
+        backspacesSinceAutomatic = 0
         ignoreSourceChangesUntil = started + 0.6
         // After the boundary has reached the app: the plan deletes it and types it again.
         DispatchQueue.main.async { [self] in
@@ -168,8 +199,9 @@ final class AppModel: ObservableObject {
                               done: { [weak self] record, carried in
                                   guard let self else { return }
                                   self.lastRecord = record
-                                  if let (screen, plan) = carried {
-                                      self.lastAutomatic = (word, trailing, screen, plan, typedCount, started)
+                                  if carried == nil, self.lastAutomatic?.at == started {
+                                      self.lastAutomatic = nil
+                                      self.editingAfterAutomatic = nil
                                   }
                               })
         }
@@ -180,6 +212,16 @@ final class AppModel: ObservableObject {
         let excluded = ExcludedApps.frontmostIsExcluded
         monitor.isExcluded = excluded
         inExcludedApp = excluded
+    }
+
+    /// Backspace with nothing else typed since an automatic conversion.
+    private func backspacePressed() {
+        guard let last = lastAutomatic,
+              monitor.typedCount - last.typedCount == backspacesSinceAutomatic + 1,
+              let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing)
+        else { return }
+        backspacesSinceAutomatic += 1
+        editingAfterAutomatic = (piece.lowercased(), last.screen)
     }
 
     // MARK: Preview
@@ -195,7 +237,7 @@ final class AppModel: ObservableObject {
         let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
         previewWord = current
         if !grew { previewRun = 0 }
-        guard showsPreview, automatic, !isPaused, current.count >= 3, var decider,
+        guard showsPreview, automatic, !isPaused, editingAfterAutomatic == nil, current.count >= 3, var decider,
               let screen = inputSources.currentMode,
               let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
               let keys = KeyStroke.keys(typed: piece)
@@ -209,7 +251,10 @@ final class AppModel: ObservableObject {
         // What the piece will read: the part the plan keeps, then what it types.
         let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
         let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
-        preview.show(result, in: plan.target)
+        // A terminal draws the syllable being composed apart from its text: two columns.
+        preview.show(result, in: plan.target,
+                     shown: screen == .english ? onScreen : String(onScreen.dropLast()),
+                     pendingColumns: screen == .english ? 0 : 2)
     }
 
     // MARK: The switch

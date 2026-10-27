@@ -67,6 +67,13 @@ enum Probe {
         // Two keys are too few to judge alone, so they are the switch's.
         Case(name: "놓친 단어는 스위치", startIn: .english, typed: "rk ", expected: "가 ",
              expectedSource: .korean, thenType: "gk", expectedAfter: "가 하"),
+        // The person's own list may know a word already; these keys are no one's word.
+        Case(name: "변환 직후 지우고 다시 치면 그대로", startIn: .english, typed: "dkssudgktpdy …⌫⌫⌫⌫⌫⌫ⓔdkssudgktpdy ",
+             expected: "dkssudgktpdy ", expectedSource: .english, thenType: "x", expectedAfter: "dkssudgktpdy x",
+             pressSwitch: false, terminalOnly: true),
+        Case(name: "다시 친 단어는 학습됨", startIn: .english, typed: "dkssudgktpdy ", expected: "dkssudgktpdy ",
+             expectedSource: .english, thenType: "x", expectedAfter: "dkssudgktpdy x", pressSwitch: false,
+             terminalOnly: true),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
              expectedSource: .english, thenType: "", expectedAfter: "rkskek ", terminalOnly: true),
         Case(name: "되돌린 단어는 학습됨", startIn: .english, typed: "rkskek ", expected: "rkskek ",
@@ -347,7 +354,7 @@ enum Probe {
         return got.lowercased() == wanted.lowercased() ? "✓ \(shown)" : "✗ \(shown) (기대: \(wanted))"
     }
 
-    private static func name(_ mode: InputMode?) -> String {
+    static func name(_ mode: InputMode?) -> String {
         switch mode {
         case .korean: "한"
         case .english: "영"
@@ -364,6 +371,22 @@ enum Probe {
             if character == "⇄" {
                 try press(kVK_Space, flags: .maskControl)
                 try await pause(150)
+                continue
+            }
+            // ⌫ is Backspace; … waits as a person reading the screen would.
+            if character == "⌫" {
+                try press(kVK_Delete)
+                try await pause(60)
+                continue
+            }
+            // ⓔ switches to English the way keyboard-itda does (TSM), apart from ⌃Space.
+            if character == "ⓔ" {
+                InputSources().select(.english)
+                try await pause(150)
+                continue
+            }
+            if character == "…" {
+                try await pause(400)
                 continue
             }
             guard let key = USKeyboard.key(for: character) else { throw Stop(reason: "모르는 글자 \(character)") }

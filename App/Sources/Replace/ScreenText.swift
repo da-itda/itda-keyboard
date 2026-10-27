@@ -87,6 +87,59 @@ enum ScreenText {
         return nil
     }
 
+    /// Where the caret is in a terminal, found from the text just typed, in global top-left
+    /// coordinates. Terminals do not report their caret (Ghostty's selection is always 0),
+    /// but they report the screen as rows of text: Ghostty gives exactly the visible grid,
+    /// wide characters taking two columns. The last row holding `typed` is taken, as the
+    /// input line sits below anything printed before it.
+    /// - Parameters:
+    ///   - typed: the end of the word as the screen shows it, at least two characters.
+    ///   - pendingColumns: columns typed after it that the screen does not show yet (a
+    ///     composing syllable is drawn apart from the text).
+    static func terminalCaret(after typed: String, pendingColumns: Int) -> CGRect? {
+        guard typed.count >= 2, let focused = focusedElement(),
+              let text = attribute(focused, kAXValueAttribute) as? String,
+              let position = attribute(focused, kAXPositionAttribute),
+              let size = attribute(focused, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return nil }
+        let rows = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let gridColumns = rows.map { columns($0) }.max() ?? 0
+        // Only a full grid can be measured; Terminal.app reports its whole scrollback.
+        guard gridColumns > 0, rows.count > 1, extent.height / CGFloat(rows.count) < 80 else { return nil }
+        let cellWidth = extent.width / CGFloat(gridColumns)
+        let cellHeight = extent.height / CGFloat(rows.count)
+        // Ghostty reports a key some time after drawing it, so the last keys may be missing.
+        var needle = Substring(typed), pending = pendingColumns
+        while needle.count >= 2 {
+            for (index, row) in rows.enumerated().reversed() {
+                guard let match = row.range(of: needle, options: .backwards) else { continue }
+                let column = columns(row[..<match.upperBound]) + pending
+                return CGRect(x: origin.x + CGFloat(column) * cellWidth, y: origin.y + CGFloat(index) * cellHeight,
+                              width: 0, height: cellHeight)
+            }
+            pending += columns(String(needle.removeLast()))
+            if needle.count < typed.count - 2 { break }
+        }
+        return nil
+    }
+
+    /// Terminal columns: Hangul and other East Asian wide characters take two.
+    private static func columns<S: StringProtocol>(_ text: S) -> Int {
+        text.unicodeScalars.reduce(0) { total, scalar in
+            switch scalar.value {
+            case 0x1100...0x115F, 0x2E80...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFF00...0xFF60:
+                total + 2
+            default:
+                total + 1
+            }
+        }
+    }
+
     /// The frontmost app's focused window, in global top-left coordinates.
     static func focusedWindowFrame() -> CGRect? {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }

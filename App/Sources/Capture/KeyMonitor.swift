@@ -18,6 +18,8 @@ final class KeyMonitor {
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
     /// The word being typed changed (empty when it ended or was dropped); for the preview.
     var onWordChanged: ((_ current: String) -> Void)?
+    /// Backspace went through to the app.
+    var onBackspace: (() -> Void)?
     /// A space or punctuation ended a word. Return true to hold the keys that follow
     /// until `releaseHeld()`: the word is about to be replaced.
     var onWordEnded: ((_ word: String, _ trailing: String) -> Bool)?
@@ -155,6 +157,7 @@ final class KeyMonitor {
             }
         case .backspace:
             if screenMode() == .english { buffer.backspace() } else { buffer.reset() }
+            onBackspace?()
         case .reset:
             buffer.reset()
             onContextLost?()

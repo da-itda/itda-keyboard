@@ -13,6 +13,13 @@ enum SwitchProbe {
     static let methods = ["tis", "tsm", "both", "shortcut"]
 
     static func run() {
+        if CommandLine.arguments.contains("--after-tsm") {
+            Task { @MainActor in
+                await hotkeyAfterSwitch()
+                exit(0)
+            }
+            RunLoop.main.run()
+        }
         let asked = CommandLine.arguments.drop { $0 != "--probe-switch" }.dropFirst().filter { methods.contains($0) }
         Task { @MainActor in
             await runAll(asked.isEmpty ? methods : Array(asked))
@@ -48,6 +55,42 @@ enum SwitchProbe {
                 }
                 print("\(method)\t40ms \(early)/\(trials)\t400ms \(late)/\(trials)\tTIS 보고 일치 \(tisRight)/\(trials)\t\(marks.joined(separator: " "))")
             }
+        } catch {
+            print("중단: \(error)")
+        }
+        sources.restoreStartup()
+    }
+
+    /// `--probe-switch --after-tsm`: after keyboard-itda switches with TSM, does the
+    /// person's own ⌃Space still go back? Each trial: TSM to the other mode, then ⌃Space
+    /// the way a person presses it, and the typed `r` tells where each one landed.
+    @MainActor
+    private static func hotkeyAfterSwitch() async {
+        let method = CommandLine.arguments.last.flatMap { methods.contains($0) ? $0 : nil } ?? "tsm"
+        print("방식 \(method)")
+        let sources = InputSources()
+        do {
+            try press(kVK_ANSI_A, flags: .maskCommand)
+            try press(kVK_Delete)
+            try await pause(100)
+            var actual = try await observe()
+            var tsmOK = 0, hotkeyOK = 0, marks: [String] = []
+            let trials = 8
+            for _ in 0..<trials {
+                let target: InputMode = actual == .korean ? .english : .korean
+                select(target, method: method, believed: actual)
+                try await pause(300)
+                let afterTSM = try await observe()
+                if afterTSM == target { tsmOK += 1 }
+                try press(kVK_Space, flags: .maskControl)
+                try await pause(300)
+                let afterHotkey = try await observe()
+                let back: InputMode? = afterTSM == .korean ? .english : .korean
+                if afterHotkey == back { hotkeyOK += 1 }
+                marks.append("\(Probe.name(afterTSM))→\(Probe.name(afterHotkey))")
+                actual = afterHotkey
+            }
+            print("전환 \(tsmOK)/\(trials)\t그 뒤 ⌃Space로 돌아감 \(hotkeyOK)/\(trials)\t\(marks.joined(separator: " "))")
         } catch {
             print("중단: \(error)")
         }

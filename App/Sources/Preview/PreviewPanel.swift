@@ -54,14 +54,18 @@ final class PreviewPanel {
     /// - Parameters:
     ///   - text: the word as it will read after conversion.
     ///   - target: its language, shown as 한 or A.
-    func show(_ text: String, in target: InputMode) {
+    ///   - shown: the end of the word as a terminal shows it, to find the caret there.
+    ///   - pendingColumns: columns typed after `shown` that a terminal does not report yet.
+    func show(_ text: String, in target: InputMode, shown: String, pendingColumns: Int) {
         generation += 1
         let mine = generation
         let terminal = ScreenText.frontmostIsTerminal
         lookup.async { [weak self] in
-            // A terminal's caret is its cursor, which full-screen programs put anywhere;
-            // Ghostty does not report it at all. Its window's bottom edge is near the input.
-            let caret = terminal ? nil : ScreenText.caretRect()
+            // A terminal's caret is not reported (or is wherever a full-screen program left
+            // the cursor), so it is found from the text just typed.
+            let caret = terminal
+                ? ScreenText.terminalCaret(after: shown, pendingColumns: pendingColumns)
+                : ScreenText.caretRect()
             let window = caret == nil ? ScreenText.focusedWindowFrame() : nil
             DispatchQueue.main.async {
                 guard let self, mine == self.generation else { return }
@@ -83,16 +87,30 @@ final class PreviewPanel {
 
         // Accessibility gives top-left coordinates on the primary screen; AppKit counts up
         // from its bottom.
-        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return }
-        let origin: NSPoint
+        guard let primary = NSScreen.screens.first?.frame else { return }
+        let topLeft: CGRect
         if let caret {
-            origin = NSPoint(x: caret.minX, y: primaryHeight - caret.maxY - size.height - 4)
+            topLeft = PreviewPlacement.current.frame(of: size, caret: caret)
         } else if let window {
-            origin = NSPoint(x: window.minX + 16, y: primaryHeight - window.maxY + 12)
+            // Nothing to go on but the window: its bottom edge is near a terminal's input.
+            topLeft = CGRect(x: window.minX + 16, y: window.maxY - size.height - 12, width: size.width, height: size.height)
         } else {
             return hide()
         }
-        panel.setFrameOrigin(origin)
+        var frame = NSRect(x: topLeft.minX, y: primary.height - topLeft.maxY, width: size.width, height: size.height)
+        // Keep it on the screen the caret is on.
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }) {
+            let visible = screen.visibleFrame
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        panel.setFrameOrigin(frame.origin)
         panel.orderFrontRegardless()
+    }
+
+    /// For Settings: shows a sample beside the given caret.
+    func showSample(at caret: CGRect) {
+        generation += 1
+        place("claude가", .korean, caret: caret, window: nil)
     }
 }
