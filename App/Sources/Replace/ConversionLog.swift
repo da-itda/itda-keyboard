@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// One line per conversion in ~/Library/Logs/keyboard-itda/conversions.tsv, for the
 /// latency and compatibility checks (spec 12). Counts and timings only: the words
@@ -86,5 +86,45 @@ enum DecisionLog {
                 // A log that cannot be written must never stop typing.
             }
         }
+    }
+}
+
+/// The development typing log (~/Library/Logs/keyboard-itda/typing-dev.jsonl): what was
+/// typed and what keyboard-itda made of it, word by word, so the person's own writing can
+/// be gone over for what went wrong. Unlike the logs above it holds the words, so it is
+/// written only while the person has it on (menu), never in a password field or an
+/// excluded app (the tap follows nothing there), and goes before release (spec 13).
+enum DevTypingLog {
+    static let file = ConversionLog.folder.appendingPathComponent("typing-dev.jsonl")
+    private static let queue = DispatchQueue(label: "com.keyboarditda.mac.typing-dev", qos: .utility)
+
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "devTypingLog") }
+
+    static func write(_ event: String, _ fields: [String: Any]) {
+        guard isOn else { return }
+        var entry = fields
+        entry["t"] = ISO8601DateFormatter().string(from: Date())
+        entry["event"] = event
+        entry["app"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+        queue.async {
+            guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return }
+            do {
+                try FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    FileManager.default.createFile(atPath: file.path, contents: nil,
+                                                   attributes: [.posixPermissions: 0o600])
+                }
+                let handle = try FileHandle(forWritingTo: file)
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: data + Data("\n".utf8))
+            } catch {
+                // A log that cannot be written must never stop typing.
+            }
+        }
+    }
+
+    static func delete() {
+        queue.async { try? FileManager.default.removeItem(at: file) }
     }
 }

@@ -49,6 +49,7 @@ private struct MenuContent: View {
 
     var body: some View {
         Text(status)
+        if model.devTypingLog { Text("● 개발용 입력 기록 중 — 끄려면 아래 항목 해제") }
         Text("입력 소스: \(model.sourceName)")
         if model.inExcludedApp { Text("지금 앱에서는 꺼짐 (원격 데스크톱·가상 머신)") }
         if let record = model.lastRecord {
@@ -71,6 +72,8 @@ private struct MenuContent: View {
         Toggle("자동 변환", isOn: $model.automatic)
         Toggle("입력 중 미리보기 (커서 옆)", isOn: $model.showsPreview)
         Toggle("되돌아가면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
+        Toggle(model.devTypingLog ? "개발용 입력 기록 중 (모든 입력 저장)" : "개발용 입력 기록 (모든 입력 저장)",
+               isOn: $model.devTypingLog)
         Button("설정…") { SettingsWindow.open(model: model) }
         Toggle("일시정지 (⌃⌥⌘P)", isOn: Binding(get: { model.isPaused }, set: { _ in model.togglePause() }))
         Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)

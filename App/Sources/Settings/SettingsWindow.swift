@@ -57,6 +57,13 @@ struct SettingsView: View {
                     .frame(maxHeight: 160)
                 }
             }
+            Section("개발용 입력 기록") {
+                Toggle("치는 단어와 판정·변환 결과를 모두 저장 (개발 기간에만)", isOn: $model.devTypingLog)
+                Text("~/Library/Logs/keyboard-itda/typing-dev.jsonl 에 이 Mac에만 저장합니다. 비밀번호 칸과 원격·가상 머신 앱은 저장하지 않습니다. 정식 배포 전에 이 기능은 없어집니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("기록 파일 지우기") { DevTypingLog.delete() }
+            }
             Section("되돌아가 확인") {
                 Toggle("커서를 단어 뒤로 되돌리면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
                 Text("화살표나 클릭으로 단어 바로 뒤에 커서를 두면 `ㅡㅇ약` 옆에 `A mddir ⌘`처럼 뜹니다. 맞으면 오른쪽 ⌘로 바꿉니다.")

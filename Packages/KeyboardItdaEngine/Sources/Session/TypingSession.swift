@@ -66,7 +66,8 @@ public struct TypingSession: Sendable {
         public let anchor: Anchor
     }
 
-    /// Why a word was or was not converted, for the decision log. No word in it.
+    /// Why a word was or was not converted, for the decision log. The word itself is only
+    /// for the development typing log, which the person turns on (spec 13 otherwise).
     public struct Note: Equatable, Sendable {
         public let screen: InputMode
         public let keys: Int
@@ -74,6 +75,13 @@ public struct TypingSession: Sendable {
         public let reason: String
         public let margin: Double
         public let converted: Bool
+        /// The keys typed, what followed them, what the screen showed, what it became.
+        public var word = ""
+        public var trailing = ""
+        public var shown = ""
+        public var result = ""
+        /// The line as followed, after the word.
+        public var line = ""
     }
 
     /// What a call asks the app to do.
@@ -275,7 +283,9 @@ public struct TypingSession: Sendable {
             let retyped = keys == editing.keys && screen == editing.screen
             if retyped { effects.learned.append(learn(editing.keys, meant: editing.screen)) }
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil,
-                                reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false)
+                                reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false,
+                                word: word, trailing: trailing, shown: Self.reading(word, screen),
+                                result: Self.reading(word, screen), line: line.text)
             return effects
         }
         decider.learned = learned
@@ -284,8 +294,13 @@ public struct TypingSession: Sendable {
                                       afterClosing: wordAfterClosing)
         line.type(Self.reading(word, screen) + trailing)
         if let plan = verdict.plan { line.replaceBeforeCaret(plan.deleteCount, with: plan.insert) }
+        let shown = Self.reading(word, screen)
         effects.note = Note(screen: screen, keys: word.count, previousWasKorean: previousWasKorean,
-                            reason: verdict.reason.rawValue, margin: verdict.margin, converted: verdict.plan != nil)
+                            reason: verdict.reason.rawValue, margin: verdict.margin, converted: verdict.plan != nil,
+                            word: word, trailing: trailing, shown: shown,
+                            result: verdict.plan.map { String((shown + trailing).dropLast($0.deleteCount)) + $0.insert }
+                                ?? shown + trailing,
+                            line: line.text)
         previousWasKorean = (verdict.plan?.target ?? screen) == .korean
         guard let plan = verdict.plan else { return effects }
         let conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)

@@ -54,6 +54,13 @@ final class AppModel: ObservableObject {
     @Published var previewHorizontal = PreviewPlacement.current.horizontal {
         didSet { PreviewPlacement.current.horizontal = previewHorizontal }
     }
+    /// The development typing log: every word and what became of it (DevTypingLog).
+    @Published var devTypingLog = DevTypingLog.isOn {
+        didSet {
+            UserDefaults.standard.set(devTypingLog, forKey: "devTypingLog")
+            DevTypingLog.write(devTypingLog ? "기록 시작" : "기록 끝", [:])
+        }
+    }
     @Published var checkScreen = true {
         didSet { converter.checkScreen = checkScreen }
     }
@@ -96,6 +103,7 @@ final class AppModel: ObservableObject {
             self.labelAfterKey()
         }
         monitor.onClick = { [weak self] in
+            DevTypingLog.write("편집", ["key": "클릭"])
             self?.session.contextLost()
             self?.caretRests()
         }
@@ -166,6 +174,14 @@ final class AppModel: ObservableObject {
         let terminal = ScreenText.frontmostIsTerminal
         let effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
+        switch key {
+        case .backspace: DevTypingLog.write("편집", ["key": "⌫"])
+        case .left: DevTypingLog.write("편집", ["key": "←"])
+        case .right: DevTypingLog.write("편집", ["key": "→"])
+        case .caretElsewhere: DevTypingLog.write("편집", ["key": "↕"])
+        case .reset: DevTypingLog.write("편집", ["key": "⏎ 등"])
+        default: break
+        }
         carryOut(effects)
         if effects.checkSoon {
             caretRests()
@@ -197,7 +213,10 @@ final class AppModel: ObservableObject {
             let terminal = ScreenText.frontmostIsTerminal
             let text = terminal ? nil : Self.screenAroundCaret()
             if !terminal, text == nil { return }
-            if let label = self.session.check(screenText: text, inTerminal: terminal) { self.preview.show(label) }
+            if let label = self.session.check(screenText: text, inTerminal: terminal) {
+                self.preview.show(label)
+                DevTypingLog.write("되돌아가 말풍선", ["label": label.text, "word": self.session.checked?.keys ?? ""])
+            }
         }
     }
 
@@ -208,8 +227,18 @@ final class AppModel: ObservableObject {
     }
 
     private func carryOut(_ effects: TypingSession.Effects) {
-        for lesson in effects.learned { remember(lesson.keys, meant: lesson.meant) }
+        for lesson in effects.learned {
+            remember(lesson.keys, meant: lesson.meant)
+            DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영"])
+        }
         if let note = effects.note {
+            DevTypingLog.write("단어", [
+                "screen": note.screen == .korean ? "한" : "영", "keys": note.word, "trailing": note.trailing,
+                "shown": note.shown, "result": note.result, "reason": note.reason,
+                "margin": (note.margin * 100).rounded() / 100, "converted": note.converted,
+                "previous": note.previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
+                "terminal": ScreenText.frontmostIsTerminal, "line": note.line,
+            ])
             DecisionLog.append(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
                                screen: note.screen == .korean ? "한" : "영", keys: note.keys,
                                previous: note.previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
@@ -241,6 +270,12 @@ final class AppModel: ObservableObject {
                               done: { [weak self] record, carried in
                                   guard let self else { return }
                                   self.lastRecord = record
+                                  DevTypingLog.write("변환", [
+                                      "kind": record.kind, "result": record.result.rawValue,
+                                      "direction": record.direction, "deleted": record.deleteCount,
+                                      "inserted": carried?.1.insert ?? "", "screenCheck": record.screenCheck.rawValue,
+                                      "ms": (record.replaceMs * 10).rounded() / 10,
+                                  ])
                                   let choice = carried.map { TypingSession.Choice(screen: $0.0, plan: $0.1) }
                                   self.carryOut(self.session.finished(conversion, carried: choice))
                               })
@@ -261,6 +296,8 @@ final class AppModel: ObservableObject {
         let effects = session.switchPressed(at: time, inTerminal: terminal) {
             terminal ? nil : Self.screenAroundCaret()
         }
+        DevTypingLog.write("스위치", ["kind": effects.conversion?.kind.rawValue ?? "-",
+                                    "choices": effects.conversion?.choices.map { $0.plan.expectedOnScreen + " → " + $0.plan.insert } ?? []])
         carryOut(effects)
     }
 
