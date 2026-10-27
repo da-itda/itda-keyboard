@@ -76,6 +76,8 @@ enum Probe {
              terminalOnly: true),
         Case(name: "커서를 움직인 뒤 스위치 = 커서 앞 단어", startIn: .english, typed: "the dl ◀▶", expected: "the 이 ",
              expectedSource: .korean, thenType: "", expectedAfter: "the 이 "),
+        Case(name: "되돌아가 스위치 = 그 단어만", startIn: .english, typed: "the gk ◀", expected: "the 하 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "the 하 "),
         Case(name: "터미널 짧은 명령어", startIn: .korean, typed: "cd ", expected: "cd ",
              expectedSource: .english, thenType: "x", expectedAfter: "cd x", pressSwitch: false, terminalOnly: true),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
@@ -95,6 +97,9 @@ enum Probe {
         ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", true),
         ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", false),
         ("영문 상태로 바르게 hello", .english, "hello", false),
+        // The caret taken back to a word: its other reading, whatever the word.
+        ("되돌아간 영문 단어 → 한", .english, "the dl ◀", true),
+        ("되돌아간 한글 단어 → A", .korean, "dkssud ◀", true),
     ]
 
     @MainActor
@@ -122,7 +127,7 @@ enum Probe {
                     let rows = (ScreenText.focusedValue() ?? "").split(separator: "\n", omittingEmptySubsequences: false)
                     let shown = rows.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
                     print("  화면 \(rows.count)행, 글자 있는 행: \(shown.map { "\($0.offset):\($0.element.trimmingCharacters(in: .whitespaces))" })")
-                    print("  커서 추정: \(ScreenText.terminalCaret(after: testCase.typed, pendingColumns: 0).map { "\($0)" } ?? "없음")")
+                    print("  커서 추정: \(ScreenText.terminalCaret(before: testCase.typed, pendingColumns: 0).map { "\($0)" } ?? "없음")")
                 }
                 let passed = (label != nil) == testCase.shows
                 if !passed { failures += 1 }

@@ -60,8 +60,10 @@ final class Converter {
     ///   - replaced: called once the screen has been changed and the source switched, or
     ///     the attempt given up; the caller lets held keys go here.
     ///   - done: the record, and the mode and plan that were carried out (nil if none).
+    ///   - knownScreen: the plans' mode is known (read off the screen or followed from the
+    ///     keys), so where the screen cannot be checked, TIS is not asked.
     func convert(kind: Kind, plans: [(InputMode, ReplacementPlan)], triggeredAt: TimeInterval,
-                 replaced: @escaping () -> Void,
+                 knownScreen: Bool = false, replaced: @escaping () -> Void,
                  done: @escaping (ConversionRecord, (InputMode, ReplacementPlan)?) -> Void) {
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         func finish(_ result: ConversionRecord.Result, chosen: (InputMode, ReplacementPlan)? = nil,
@@ -104,6 +106,9 @@ final class Converter {
                 }
                 return finish(.screenMismatch, check: .mismatched)
             }
+            if knownScreen, plans.count == 1 {
+                return carryOut(plans[0], check: !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported)
+            }
             // No Accessibility answer: TIS, which stays right as long as only TSM switches.
             guard let mode = inputSources.currentMode else { return finish(.unsupportedSource) }
             guard let match = plans.first(where: { $0.0 == mode }) else { return finish(.nothingToConvert) }
@@ -119,7 +124,13 @@ final class Converter {
                 if plan.target == .korean { switchSource(to: .korean, from: .english) }
                 confirmSource(plan.target)
                 let replaceMs = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
-                replaced()
+                // Keys held meanwhile go out once the app has taken the switch: sent at once,
+                // the next word came out in English now and then (상대로 as tkdeofh).
+                if screen != plan.target || plan.target == .korean {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { replaced() }
+                } else {
+                    replaced()
+                }
 
                 // Read back what landed, for the log only; the person sees it anyway.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {

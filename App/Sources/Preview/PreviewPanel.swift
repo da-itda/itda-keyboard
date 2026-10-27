@@ -1,14 +1,16 @@
 import AppKit
 import KeyboardItdaEngine
 
-/// A small label by the caret that shows, while a word is typed, what it will become at
-/// the next space: 치명ㄷ typed for `claude` shows "A claude". Like the system's 한/A
-/// indicator, it never takes focus or clicks.
+/// A small label by the caret. While a word is typed it shows what the word will become at
+/// the next space (치명ㄷ typed for `claude` shows "A claude"); when the caret is taken back
+/// to a word it shows the word read in the other language, for the switch. Like the
+/// system's 한/A indicator, it never takes focus or clicks.
 @MainActor
 final class PreviewPanel {
     private let panel: NSPanel
     private let badge = NSTextField(labelWithString: "")
     private let word = NSTextField(labelWithString: "")
+    private let hint = NSTextField(labelWithString: "")
     /// Caret lookups run here: an app may take up to the Accessibility timeout to answer,
     /// and the tap must not wait for that.
     private let lookup = DispatchQueue(label: "com.keyboarditda.mac.preview", qos: .userInteractive)
@@ -37,7 +39,9 @@ final class PreviewPanel {
         badge.textColor = .secondaryLabelColor
         word.font = .systemFont(ofSize: 13, weight: .medium)
         word.textColor = .labelColor
-        let row = NSStackView(views: [badge, word])
+        hint.font = .systemFont(ofSize: 11, weight: .regular)
+        hint.textColor = .tertiaryLabelColor
+        let row = NSStackView(views: [badge, word, hint])
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 9)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -51,24 +55,32 @@ final class PreviewPanel {
         panel.contentView = background
     }
 
+    /// Where the label goes.
+    enum Anchor {
+        /// The caret the app reports through Accessibility.
+        case caret
+        /// A terminal's caret, found from the text around it (ScreenText.terminalCaret).
+        case terminal(before: String, after: String, pendingColumns: Int)
+    }
+
     /// - Parameters:
-    ///   - text: the word as it will read after conversion.
+    ///   - text: the word as it would read in `target`.
     ///   - target: its language, shown as 한 or A.
-    ///   - shown: the end of the word as a terminal shows it, to find the caret there.
-    ///   - pendingColumns: columns typed after `shown` that a terminal does not report yet.
-    func show(_ text: String, in target: InputMode, shown: String, pendingColumns: Int) {
+    ///   - hint: a key to press, shown faintly after the word.
+    func show(_ text: String, in target: InputMode, hint hintText: String = "", at anchor: Anchor) {
         generation += 1
         let mine = generation
-        let terminal = ScreenText.frontmostIsTerminal
-        // A terminal's caret is not reported (or is wherever a full-screen program left the
-        // cursor), so it is found from the text just typed, which Ghostty reports up to a
-        // second late: look again a few times before settling for the window's corner.
-        let retries: [Double] = terminal ? [0, 0.15, 0.4, 0.9] : [0]
+        // Ghostty reports its text up to a second after drawing it: look again a few times
+        // before settling for the window's corner.
+        let retries: [Double]
+        if case .terminal = anchor { retries = [0, 0.15, 0.4, 0.9] } else { retries = [0] }
         func attempt(_ index: Int) {
             lookup.async { [weak self] in
-                let caret = terminal
-                    ? ScreenText.terminalCaret(after: shown, pendingColumns: pendingColumns)
-                    : ScreenText.caretRect()
+                let caret: CGRect? = switch anchor {
+                case .caret: ScreenText.caretRect()
+                case let .terminal(before, after, pending):
+                    ScreenText.terminalCaret(before: before, after: after, pendingColumns: pending)
+                }
                 let window = caret == nil ? ScreenText.focusedWindowFrame() : nil
                 DispatchQueue.main.async {
                     guard let self, mine == self.generation else { return }
@@ -78,6 +90,8 @@ final class PreviewPanel {
                         }
                         return
                     }
+                    self.hint.stringValue = hintText
+                    self.hint.isHidden = hintText.isEmpty
                     self.place(text, target, caret: caret, window: window)
                 }
             }
@@ -117,11 +131,5 @@ final class PreviewPanel {
         }
         panel.setFrameOrigin(frame.origin)
         panel.orderFrontRegardless()
-    }
-
-    /// For Settings: shows a sample beside the given caret.
-    func showSample(at caret: CGRect) {
-        generation += 1
-        place("claude가", .korean, caret: caret, window: nil)
     }
 }

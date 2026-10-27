@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import KeyboardItdaEngine
 import os
 
@@ -33,6 +34,10 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(showsPreview, forKey: "showsPreview")
             if !showsPreview { preview.hide() }
         }
+    }
+    /// Taking the caret back to a word shows it read in the other language.
+    @Published var showsCheck = UserDefaults.standard.object(forKey: "showsCheck") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsCheck, forKey: "showsCheck") }
     }
     @Published var previewVertical = PreviewPlacement.current.vertical {
         didSet { PreviewPlacement.current.vertical = previewVertical }
@@ -78,9 +83,13 @@ final class AppModel: ObservableObject {
     /// A word ended by a space stays the switch's while nothing else is typed: any other
     /// key starts a new word or resets the buffer. The limit only guards a forgotten one.
     private let switchWindow: TimeInterval = 600
-    /// What the current line shows of the words typed on it, for finding a terminal's
-    /// caret (ScreenText.terminalCaret). Never stored or logged.
-    private var lineText = ""
+    /// The line being typed and the caret on it, for terminals, which report neither
+    /// (TerminalLine). Never stored or logged.
+    private var line = TerminalLine()
+    /// The word by a caret the person moved back, while its other reading is shown: the
+    /// switch converts it. Keys, the mode it shows in, what follows it before the caret.
+    private var checked: (keys: String, screen: InputMode, trailing: String)?
+    private var checkGeneration = 0
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "app")
 
     private init() {}
@@ -93,9 +102,12 @@ final class AppModel: ObservableObject {
         monitor.onContextLost = { [weak self] in
             self?.previousWasKorean = nil
             self?.editingAfterAutomatic = nil
-            self?.lineText = ""
+            self?.line.reset()
         }
-        monitor.onBackspace = { [weak self] in self?.backspacePressed() }
+        monitor.onBackspace = { [weak self] wordBefore in self?.backspacePressed(wordBefore) }
+        monitor.onCaretMoved = { [weak self] keyCode, shift, wordBefore in
+            DispatchQueue.main.async { self?.caretMoved(keyCode, shift: shift, wordBefore: wordBefore) }
+        }
         // After the key has gone on to the app.
         monitor.onWordChanged = { [weak self] current in
             DispatchQueue.main.async { self?.wordChanged(current) }
@@ -217,11 +229,10 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    /// Adds what the word leaves on screen to `lineText`.
+    /// Adds what the word leaves on screen to `line`.
     private func noteLine(_ word: String, _ trailing: String, _ screen: InputMode, plan: ReplacementPlan?) {
-        var shown = Self.reading(word, screen) + trailing
-        if let plan { shown = String(shown.dropLast(plan.deleteCount)) + plan.insert }
-        lineText = String((lineText + shown).suffix(80))
+        line.type(Self.reading(word, screen) + trailing)
+        if let plan { line.replaceBeforeCaret(plan.deleteCount, with: plan.insert) }
     }
 
     /// What `keys` show on screen in `screen` mode; letters only are composed.
@@ -236,8 +247,14 @@ final class AppModel: ObservableObject {
         inExcludedApp = excluded
     }
 
-    /// Backspace with nothing else typed since an automatic conversion.
-    private func backspacePressed() {
+    /// Backspace: follows the line, and notes going back over an automatic conversion.
+    private func backspacePressed(_ wordBefore: String) {
+        if wordBefore.isEmpty {
+            line.backspace()
+        } else if inputSources.currentMode == .korean {
+            // A jamo of the syllable being composed went; the line cannot follow that.
+            line.reset()
+        }
         guard let last = lastAutomatic,
               monitor.typedCount - last.typedCount == backspacesSinceAutomatic + 1,
               let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing)
@@ -256,6 +273,9 @@ final class AppModel: ObservableObject {
     /// right mode then show one 0.06% of the time; 7 in 10 typed in the wrong mode show it
     /// before their last key (`langpack eval`, PREVIEW_RUN=3 PREVIEW_KNOWN=1, 2026-10-27).
     private func wordChanged(_ current: String) {
+        // Typing ends a look at a word the caret went back to.
+        checked = nil
+        checkGeneration += 1
         let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
         previewWord = current
         if !grew { previewRun = 0 }
@@ -275,9 +295,88 @@ final class AppModel: ObservableObject {
         let result = String(onScreen.dropLast(plan.deleteCount - trailing.count)) + plan.insert.dropLast(trailing.count)
         // A terminal draws the syllable being composed apart from its text: two columns.
         let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
-        preview.show(result, in: plan.target,
-                     shown: lineText + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
-                     pendingColumns: screen == .english ? 0 : 2)
+        let anchor: PreviewPanel.Anchor = ScreenText.frontmostIsTerminal
+            ? .terminal(before: line.beforeCaret + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
+                        after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
+            : .caret
+        preview.show(result, in: plan.target, at: anchor)
+    }
+
+    // MARK: Going back over a word
+
+    /// An arrow key or a click moved the caret. Once it rests, the word just before it is
+    /// shown read in the other language; whether that is what was meant is the person's
+    /// call, made with the switch.
+    private func caretMoved(_ keyCode: Int?, shift: Bool, wordBefore: String) {
+        preview.hide()
+        checked = nil
+        checkGeneration += 1
+        previousWasKorean = nil
+        editingAfterAutomatic = nil
+        if ScreenText.frontmostIsTerminal {
+            if !wordBefore.isEmpty, let screen = inputSources.currentMode { line.type(Self.reading(wordBefore, screen)) }
+            switch keyCode {
+            case kVK_LeftArrow where !shift: line.left()
+            case kVK_RightArrow where !shift: line.right()
+            default: line.reset()
+            }
+        } else {
+            line.reset()
+        }
+        guard showsCheck, !isPaused, !inExcludedApp else { return }
+        let mine = checkGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, mine == self.checkGeneration else { return }
+            self.showCheck()
+        }
+    }
+
+    private func showCheck() {
+        let terminal = ScreenText.frontmostIsTerminal
+        let before: String, after: String
+        if terminal {
+            before = line.beforeCaret
+            after = line.afterCaret
+        } else {
+            guard let read = ScreenText.textBeforeCaret(length: 40) else { return }
+            before = read
+            after = ScreenText.textAfterCaret(length: 1) ?? ""
+        }
+        guard let word = Self.wordEnding(before, after: after) else { return }
+        let alternative: String
+        if word.screen == .korean {
+            alternative = word.keys
+        } else {
+            guard let strokes = KeyStroke.keys(typed: word.keys) else { return }
+            alternative = TwoSetKorean.compose(strokes)
+        }
+        checked = word
+        preview.show(alternative, in: word.screen == .korean ? .english : .korean, hint: "⌘",
+                     at: terminal ? .terminal(before: before, after: after, pendingColumns: 0) : .caret)
+    }
+
+    /// The word that `before` ends with, possibly followed by one space: Hangul as the keys
+    /// that typed it, or English letters. Nil inside a word or after anything else.
+    private static func wordEnding(_ before: String, after: String) -> (keys: String, screen: InputMode, trailing: String)? {
+        func isHangul(_ c: Character) -> Bool {
+            c.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x3163).contains($0.value) }
+        }
+        func isLetter(_ c: Character) -> Bool { c.isASCII && c.isLetter }
+        var text = Substring(before)
+        var trailing = ""
+        if text.last == " " { trailing = " "; text.removeLast() }
+        guard let last = text.last else { return nil }
+        // The caret in the middle of a word: what to convert is unclear.
+        if trailing.isEmpty, let next = after.first, isHangul(next) || isLetter(next) { return nil }
+        if isHangul(last) {
+            let run = String(text.reversed().prefix(while: isHangul).reversed())
+            guard let keys = TwoSetKorean.decompose(run)?.typedText else { return nil }
+            return (keys, .korean, trailing)
+        }
+        if isLetter(last) {
+            return (String(text.reversed().prefix(while: isLetter).reversed()), .english, trailing)
+        }
+        return nil
     }
 
     // MARK: The switch
@@ -306,7 +405,8 @@ final class AppModel: ObservableObject {
         // Nothing typed since the caret moved: the word before it, read off the screen.
         let buffered = monitor.buffer.target(now: time, window: switchWindow)
             .map { (word: $0.word, trailing: $0.trailing, screen: InputMode?.none) }
-        guard let target = buffered ?? wordBeforeCaret() else {
+        let shown = checked.map { (word: $0.keys, trailing: $0.trailing, screen: Optional($0.screen)) }
+        guard let target = buffered ?? shown ?? wordBeforeCaret() else {
             converter.convert(kind: .manual, plans: [], triggeredAt: time, replaced: {}) { [weak self] record, _ in
                 self?.lastRecord = record
             }
@@ -316,9 +416,15 @@ final class AppModel: ObservableObject {
             if let only = target.screen, only != mode { return nil }
             return ManualConversion.plan(word: target.word, trailing: target.trailing, screen: mode).map { (mode, $0) }
         }
-        converter.convert(kind: .manual, plans: plans, triggeredAt: time, replaced: {}) { [weak self] record, carried in
+        checked = nil
+        preview.hide()
+        converter.convert(kind: .manual, plans: plans, triggeredAt: time, knownScreen: target.screen != nil,
+                          replaced: {}) { [weak self] record, carried in
             guard let self else { return }
             self.lastRecord = record
+            if let (_, plan) = carried, target.screen != nil {
+                self.line.replaceBeforeCaret(plan.deleteCount, with: plan.insert)
+            }
             // Fixed by hand once, done automatically from now on.
             if let (_, plan) = carried,
                let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: plan) {
@@ -333,25 +439,17 @@ final class AppModel: ObservableObject {
     /// The word just before the caret, as keys, when the app reports its text: after a
     /// click back into a sentence. Hangul gives the keys that typed it; English letters
     /// are the keys. One space after the word is kept as the trailing text.
+    /// A terminal's comes from the line followed from the keys.
     private func wordBeforeCaret() -> (word: String, trailing: String, screen: InputMode?)? {
-        guard !ScreenText.frontmostIsTerminal, let before = ScreenText.textBeforeCaret(length: 40) else { return nil }
-        var text = Substring(before)
-        var trailing = ""
-        if text.last == " " { trailing = " "; text.removeLast() }
-        func isHangul(_ c: Character) -> Bool {
-            c.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) || (0x3131...0x3163).contains($0.value) }
+        let word: (keys: String, screen: InputMode, trailing: String)?
+        if ScreenText.frontmostIsTerminal {
+            word = Self.wordEnding(line.beforeCaret, after: line.afterCaret)
+        } else if let before = ScreenText.textBeforeCaret(length: 40) {
+            word = Self.wordEnding(before, after: ScreenText.textAfterCaret(length: 1) ?? "")
+        } else {
+            word = nil
         }
-        guard let last = text.last else { return nil }
-        if isHangul(last) {
-            let run = String(text.reversed().prefix(while: isHangul).reversed())
-            guard let keys = TwoSetKorean.decompose(run)?.typedText else { return nil }
-            return (keys, trailing, .korean)
-        }
-        if last.isASCII, last.isLetter {
-            let run = String(text.reversed().prefix { $0.isASCII && $0.isLetter }.reversed())
-            return (run, trailing, .english)
-        }
-        return nil
+        return word.map { ($0.keys, $0.trailing, $0.screen) }
     }
 
     private func remember(_ keys: String, meant: InputMode) {

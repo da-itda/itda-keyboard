@@ -70,6 +70,7 @@ private struct MenuContent: View {
         }
         Toggle("자동 변환", isOn: $model.automatic)
         Toggle("입력 중 미리보기 (커서 옆)", isOn: $model.showsPreview)
+        Toggle("되돌아가면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
         Button("설정…") { SettingsWindow.open(model: model) }
         Toggle("일시정지 (⌃⌥⌘P)", isOn: Binding(get: { model.isPaused }, set: { _ in model.togglePause() }))
         Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)

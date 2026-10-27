@@ -14,12 +14,17 @@ import os
 final class KeyMonitor {
     /// Marks the events the app posts itself, so the tap does not read them back.
     nonisolated static let injectedMarker: Int64 = 0x4B49_5444
+    static let caretKeys: Set<Int> = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+                                      kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown]
 
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
     /// The word being typed changed (empty when it ended or was dropped); for the preview.
     var onWordChanged: ((_ current: String) -> Void)?
-    /// Backspace went through to the app.
-    var onBackspace: (() -> Void)?
+    /// Backspace went through to the app; the word being typed before it.
+    var onBackspace: ((_ wordBefore: String) -> Void)?
+    /// The caret was moved by an arrow-like key (its key code; with Shift, a selection) or
+    /// by a click (nil). `wordBefore` is the word that was being typed.
+    var onCaretMoved: ((_ keyCode: Int?, _ shift: Bool, _ wordBefore: String) -> Void)?
     /// A space or punctuation ended a word. Return true to hold the keys that follow
     /// until `releaseHeld()`: the word is about to be replaced.
     var onWordEnded: ((_ word: String, _ trailing: String) -> Bool)?
@@ -87,12 +92,12 @@ final class KeyMonitor {
     /// Holds the event while a replacement runs; false when not holding.
     private func hold(_ event: CGEvent) -> Bool {
         guard let since = holdingSince else { return false }
+        if let copy = event.copy() { held.append(copy) }
         if ProcessInfo.processInfo.systemUptime - since > holdLimit {
+            // This key goes out behind the ones held before it, never ahead of them.
             log.notice("held keys released after the time limit")
             releaseHeld()
-            return false
         }
-        if let copy = event.copy() { held.append(copy) }
         return true
     }
 
@@ -109,8 +114,8 @@ final class KeyMonitor {
             // the word before it is still there for the switch.
             if ScreenText.frontmostIsTerminal { return pass }
             buffer.reset()
-            onWordChanged?("")
             onContextLost?()
+            onCaretMoved?(nil, false, "")
             return pass
         case .flagsChanged:
             watchRightCommand(event)
@@ -159,10 +164,17 @@ final class KeyMonitor {
                 holdingSince = ProcessInfo.processInfo.systemUptime
             }
         case .backspace:
+            let before = buffer.current
             if screenMode() == .english { buffer.backspace() } else { buffer.reset() }
-            onBackspace?()
+            onBackspace?(before)
         case .reset:
+            let before = buffer.current
             buffer.reset()
+            if Self.caretKeys.contains(keyCode) {
+                // The sentence is still there; the app follows the caret (AppModel).
+                onCaretMoved?(keyCode, flags.contains(.maskShift), before)
+                return pass
+            }
             onContextLost?()
         }
         onWordChanged?(buffer.current)

@@ -61,6 +61,23 @@ enum ScreenText {
         return String(decoding: utf16[(selection.location - length)..<selection.location], as: UTF16.self)
     }
 
+    /// The characters just after the caret, nil when the field does not say.
+    static func textAfterCaret(length: Int) -> String? {
+        guard let focused = focusedElement(),
+              let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(rangeRef) == AXValueGetTypeID()
+        else { return nil }
+        var selection = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selection), selection.length == 0 else { return nil }
+        var wanted = CFRange(location: selection.location, length: length)
+        guard let wantedValue = AXValueCreate(.cfRange, &wanted) else { return nil }
+        var result: CFTypeRef?
+        let error = AXUIElementCopyParameterizedAttributeValue(
+            focused, kAXStringForRangeParameterizedAttribute as CFString, wantedValue, &result)
+        // At the end of the field there is nothing to read, which some apps report as an error.
+        return error == .success ? (result as? String ?? "") : ""
+    }
+
     /// Where the caret is, in global top-left coordinates, nil when the field does not say.
     /// Only the position is read.
     static func caretRect() -> CGRect? {
@@ -88,18 +105,22 @@ enum ScreenText {
         return nil
     }
 
-    /// Where the caret is in a terminal, found from the text just typed, in global top-left
+    /// Where the caret is in a terminal, found from the text around it, in global top-left
     /// coordinates. Terminals do not report their caret (Ghostty's selection is always 0),
     /// but they report the screen as rows of text: Ghostty gives exactly the visible grid,
-    /// wide characters taking two columns. The last row holding `typed` is taken, as the
-    /// input line sits below anything printed before it.
+    /// wide characters taking two columns.
+    ///
+    /// The same words often show elsewhere too (the conversation above Claude Code's input),
+    /// so a row counts only if what follows the match is what follows the caret: nothing
+    /// but blanks at the end of the input, or the rest of the line when the caret was moved
+    /// back. The lowest such row is taken.
     /// - Parameters:
-    ///   - typed: what the line shows of the words typed on it, ending with the word being
-    ///     typed; at least two characters.
-    ///   - pendingColumns: columns typed after it that the screen does not show yet (a
-    ///     composing syllable is drawn apart from the text).
-    static func terminalCaret(after typed: String, pendingColumns: Int) -> CGRect? {
-        guard typed.count >= 2, let focused = focusedElement(),
+    ///   - before: what the line shows before the caret; at least two characters.
+    ///   - after: what the line shows after the caret.
+    ///   - pendingColumns: columns typed after `before` that the screen does not show yet
+    ///     (a composing syllable is drawn apart from the text).
+    static func terminalCaret(before: String, after: String = "", pendingColumns: Int) -> CGRect? {
+        guard before.count >= 2, let focused = focusedElement(),
               let text = attribute(focused, kAXValueAttribute) as? String,
               let position = attribute(focused, kAXPositionAttribute),
               let size = attribute(focused, kAXSizeAttribute),
@@ -124,19 +145,27 @@ enum ScreenText {
         } else {
             return nil  // more rows than fit: a whole scrollback (Terminal.app)
         }
-        let cellWidth = cell.width
-        let cellHeight = cell.height
+        let following = String(after.prefix(8))
+        func follows(_ rest: Substring) -> Bool {
+            if following.isEmpty { return rest.allSatisfy { $0.isWhitespace || "│┃|▌█▏".contains($0) } }
+            return rest.hasPrefix(following)
+        }
         // Ghostty reports text up to a second after drawing it, so the end of what was typed
         // may be missing: drop it from the end until the rest is found, and count the
         // dropped part as columns after it. The last 16 characters are what is looked for.
-        var known = Substring(typed), pending = pendingColumns
-        while known.count >= 2, typed.count - known.count <= 40 {
+        var known = Substring(before), pending = pendingColumns
+        while known.count >= 2, before.count - known.count <= 40 {
             let needle = known.suffix(16)
             for (index, row) in rows.enumerated().reversed() {
-                guard let match = row.range(of: needle, options: .backwards) else { continue }
-                let column = columns(row[..<match.upperBound]) + pending
-                return CGRect(x: origin.x + CGFloat(column) * cellWidth, y: origin.y + CGFloat(index) * cellHeight,
-                              width: 0, height: cellHeight)
+                var upper = row.endIndex
+                while let match = row.range(of: needle, options: .backwards, range: row.startIndex..<upper) {
+                    if follows(row[match.upperBound...]) {
+                        let column = columns(row[..<match.upperBound]) + pending
+                        return CGRect(x: origin.x + CGFloat(column) * cell.width,
+                                      y: origin.y + CGFloat(index) * cell.height, width: 0, height: cell.height)
+                    }
+                    upper = row.index(before: match.upperBound)
+                }
             }
             pending += columns(String(known.removeLast()))
         }
