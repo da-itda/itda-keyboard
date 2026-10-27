@@ -70,7 +70,9 @@ private struct MenuContent: View {
             Button("입력 모니터링 권한 열기…") { Permissions.openInputMonitoringSettings() }
         }
         Toggle("자동 변환", isOn: $model.automatic)
-        Toggle("입력 중 미리보기 (커서 옆)", isOn: $model.showsPreview)
+        Picker("치는 중 말풍선", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
+            ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
         Toggle("되돌아가면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
         Toggle(model.devTypingLog ? "개발용 입력 기록 중 (모든 입력 저장)" : "개발용 입력 기록 (모든 입력 저장)",
                isOn: $model.devTypingLog)

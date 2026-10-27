@@ -111,6 +111,9 @@ public struct TypingSession: Sendable {
     public var learned: [String: InputMode] = [:]
     public var automatic = true
     public var previewEnabled = true
+    /// Show the other reading of the word being typed from its first key, whatever the
+    /// engine thinks of it (ㅔ shows p, ㅔ개 shows pro): the person's choice in Settings.
+    public var previewAlways = false
     public var checkEnabled = true
 
     public private(set) var buffer = WordBuffer()
@@ -478,6 +481,10 @@ public struct TypingSession: Sendable {
         let grew = current.count == previewWord.count + 1 && current.hasPrefix(previewWord)
         previewWord = current
         if !grew { previewRun = 0; mistypedRun = 0 }
+        if previewAlways {
+            guard previewEnabled, checked == nil, let screen else { return nil }
+            return liveReading(current, screen: screen, inTerminal: inTerminal)
+        }
         guard previewEnabled, automatic, editing == nil, checked == nil, current.count >= 3, var decider,
               let screen,
               let (piece, trailing) = ManualConversion.convertiblePiece(of: current, trailing: " "),
@@ -508,6 +515,23 @@ public struct TypingSession: Sendable {
             return Label(text: other, target: plan.target, hint: "⌘", anchor: anchor)
         }
         return nil
+    }
+
+    /// The word being typed read the other way, from its first key: what the switch would
+    /// make of it (a particle stays Korean). Nil for a word with nothing to read.
+    private func liveReading(_ current: String, screen: InputMode, inTerminal: Bool) -> Label? {
+        guard !current.isEmpty, let (piece, _) = ManualConversion.convertiblePiece(of: current, trailing: ""),
+              let keys = KeyStroke.keys(typed: piece),
+              let plan = ManualConversion.plan(word: current, trailing: "", screen: screen)
+        else { return nil }
+        let onScreen = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        let other = String(onScreen.dropLast(plan.deleteCount)) + plan.insert
+        let prefix = Self.reading(String(current.dropLast(piece.count)), screen)
+        let anchor: Label.Anchor = inTerminal
+            ? .terminal(before: line.beforeCaret + prefix + (screen == .english ? onScreen : String(onScreen.dropLast())),
+                        after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
+            : .caret
+        return Label(text: other, target: plan.target, hint: "⌘", anchor: anchor)
     }
 
     /// The caret has rested after moving: the word just before it, read in the other

@@ -87,6 +87,24 @@ struct TypingSessionTests {
         #expect(!shown)
     }
 
+    @Test func alwaysShowsTheOtherReadingFromTheFirstKey() throws {
+        var session = try session()
+        session.previewAlways = true
+        var time = 0.0
+        var labels: [String] = []
+        // ㅔ개 typed in Korean mode: p, pr, pro.
+        for character in "pro" {
+            time += 0.1
+            _ = session.key(.letter(character), screen: .korean, inTerminal: false, at: time)
+            labels.append(session.preview(screen: .korean, inTerminal: false)?.text ?? "-")
+        }
+        #expect(labels == ["p", "pr", "pro"])
+        // And the other way: dk → 아.
+        _ = session.key(.boundary(" "), screen: .english, inTerminal: false, at: time + 1)
+        for character in "dk" { _ = session.key(.letter(character), screen: .english, inTerminal: false, at: time + 2) }
+        #expect(session.preview(screen: .english, inTerminal: false)?.text == "아")
+    }
+
     @Test func bracketEndsAWord() throws {
         var session = try session()
         var time = 0.0

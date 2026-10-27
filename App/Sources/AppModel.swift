@@ -38,7 +38,34 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(showsPreview, forKey: "showsPreview")
             session.previewEnabled = showsPreview
+        session.previewAlways = previewAlways
             if !showsPreview { preview.hide() }
+        }
+    }
+    /// When the label shows while typing.
+    enum PreviewMode: String, CaseIterable {
+        case off, mistyped, always
+
+        var label: String {
+            switch self {
+            case .off: "끔"
+            case .mistyped: "잘못 치는 것 같을 때만"
+            case .always: "항상 (첫 키부터 다른 언어 읽기)"
+            }
+        }
+    }
+
+    var previewMode: PreviewMode {
+        get { !showsPreview ? .off : previewAlways ? .always : .mistyped }
+        set {
+            showsPreview = newValue != .off
+            previewAlways = newValue == .always
+        }
+    }
+    @Published var previewAlways = UserDefaults.standard.bool(forKey: "previewAlways") {
+        didSet {
+            UserDefaults.standard.set(previewAlways, forKey: "previewAlways")
+            session.previewAlways = previewAlways
         }
     }
     /// Taking the caret back to a word shows it read in the other language.
@@ -95,6 +122,7 @@ final class AppModel: ObservableObject {
         session.learned = learned.entries
         session.automatic = automatic
         session.previewEnabled = showsPreview
+        session.previewAlways = previewAlways
         session.checkEnabled = showsCheck
         monitor.onConvert = { [weak self] triggeredAt in self?.switchPressed(at: triggeredAt) }
         monitor.onKey = { [weak self] key in self?.keyPressed(key) ?? false }

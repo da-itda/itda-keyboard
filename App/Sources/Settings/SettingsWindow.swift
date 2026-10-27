@@ -71,7 +71,14 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("입력 중 미리보기") {
-                Toggle("띄어쓰기에서 바뀔 결과를 커서 옆에 보여 주기", isOn: $model.showsPreview)
+                Picker("치는 중 말풍선", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
+                    ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Text(model.previewMode == .always
+                     ? "치는 단어를 첫 키부터 다른 언어로 읽어 보여 줍니다(ㅔ → p, ㅔ개 → pro). 오른쪽 ⌘로 바로 바꿉니다."
+                     : "다른 언어 상태로 치는 것 같거나 띄어쓰기에서 바뀔 단어일 때만 보여 줍니다.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Picker("세로", selection: $model.previewVertical) {
                     ForEach(PreviewPlacement.Vertical.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
