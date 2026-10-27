@@ -59,6 +59,11 @@ struct LearnedWords {
         save()
     }
 
+    mutating func forget(_ keys: String) {
+        entries[keys] = nil
+        save()
+    }
+
     mutating func clear() {
         entries.removeAll()
         save()

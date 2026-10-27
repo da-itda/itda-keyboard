@@ -29,6 +29,34 @@ struct SettingsView: View {
             Section("변환") {
                 Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
             }
+            Section("학습한 단어 \(model.learnedList.count)개") {
+                if model.learnedList.isEmpty {
+                    Text("오른쪽 ⌘로 고치거나 되돌린 단어가 여기 쌓입니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.learnedList) { entry in
+                                HStack {
+                                    Text(entry.meant == .korean ? "한" : "A")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 16)
+                                    Text(entry.reading)
+                                    Text("· \(entry.other) 아님")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("지우기") { model.forget(entry.keys) }
+                                        .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 160)
+                }
+            }
             Section("되돌아가 확인") {
                 Toggle("커서를 단어 뒤로 되돌리면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
                 Text("화살표나 클릭으로 단어 바로 뒤에 커서를 두면 `ㅡㅇ약` 옆에 `A mddir ⌘`처럼 뜹니다. 맞으면 오른쪽 ⌘로 바꿉니다.")

@@ -359,7 +359,13 @@ public struct TypingSession: Sendable {
             guard let last = pendingUndo.removeValue(forKey: conversion.id), let carried else { return effects }
             line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
             if let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing) {
-                effects.learned.append(learn(piece.lowercased(), meant: last.screen))
+                let keys = piece.lowercased()
+                // A common word is learned on the second undo: one ⌘ pressed for something
+                // else must not stop 것은 or 그동안 from ever converting again.
+                undoneOnce[keys, default: 0] += 1
+                if undoneOnce[keys]! >= 2 || !isCommon(keys, convertedTo: carried.screen) {
+                    effects.learned.append(learn(keys, meant: last.screen))
+                }
             }
             previousWasKorean = last.screen == .korean
         case .manual:
@@ -376,6 +382,18 @@ public struct TypingSession: Sendable {
             previousWasKorean = carried.plan.target == .korean
         }
         return effects
+    }
+
+    /// Undos per word since launch.
+    private var undoneOnce: [String: Int] = [:]
+
+    /// Whether what the app had made of `keys` is a common word in that language.
+    private func isCommon(_ keys: String, convertedTo mode: InputMode) -> Bool {
+        guard let decider else { return false }
+        if mode == .korean, let strokes = KeyStroke.keys(typed: keys) {
+            return decider.koreanWords.count(TwoSetKorean.compose(strokes)) >= decider.thresholds.commonKorean * 10
+        }
+        return decider.englishWords.count(keys) >= decider.thresholds.commonEnglish
     }
 
     private mutating func learn(_ keys: String, meant: InputMode) -> (keys: String, meant: InputMode) {

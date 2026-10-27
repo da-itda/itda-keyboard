@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: ConversionRecord?
     @Published private(set) var packLoaded = false
     @Published private(set) var learnedCount = 0
+    /// What the switch taught, for Settings: keys, the language meant, how it reads.
+    @Published private(set) var learnedList: [LearnedEntry] = []
     /// The frontmost app is a remote desktop or a virtual machine: nothing is converted.
     @Published private(set) var inExcludedApp = false
     @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
@@ -109,7 +111,7 @@ final class AppModel: ObservableObject {
                 self?.refreshExcluded()
             }
         }
-        learnedCount = learned.entries.count
+        learnedChanged()
         lastMode = inputSources.currentMode
         refreshExcluded()
         loadLanguagePack()
@@ -264,15 +266,25 @@ final class AppModel: ObservableObject {
 
     private func remember(_ keys: String, meant: InputMode) {
         learned.learn(keys, meant: meant)
+        learnedChanged()
+        log.info("learned a word (\(self.learnedCount) in all)")
+    }
+
+    func forget(_ keys: String) {
+        learned.forget(keys)
+        learnedChanged()
+    }
+
+    private func learnedChanged() {
         session.learned = learned.entries
         learnedCount = learned.entries.count
-        log.info("learned a word (\(self.learnedCount) in all)")
+        learnedList = learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) }
+            .sorted { $0.keys < $1.keys }
     }
 
     func forgetLearnedWords() {
         learned.clear()
-        session.learned = [:]
-        learnedCount = 0
+        learnedChanged()
     }
 
     /// The tap cannot be created until Accessibility is granted, and the person grants it
@@ -332,4 +344,15 @@ final class AppModel: ObservableObject {
         case nil: sourceName = "지원 안 함 (\(InputSources.currentID() ?? "?"))"
         }
     }
+}
+
+/// A word the switch taught, as Settings lists it.
+struct LearnedEntry: Identifiable, Hashable {
+    let keys: String
+    let meant: InputMode
+    var id: String { keys }
+    /// How the word reads in the language meant: 것은 for rjtdms meant Korean.
+    var reading: String { meant == .korean ? TypingSession.reading(keys, .korean) : keys }
+    /// How it reads the other way, so the person sees what is no longer converted.
+    var other: String { meant == .korean ? keys : TypingSession.reading(keys, .korean) }
 }

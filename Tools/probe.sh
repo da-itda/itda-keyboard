@@ -41,6 +41,12 @@ learned="$HOME/Library/Application Support/keyboard-itda/learned.json"
 via_app=$([[ ${@[(Ie)--via-app]} -gt 0 ]] && echo yes || echo no)
 if [[ $via_app == yes ]]; then
   if [[ -f "$learned" ]]; then cp "$learned" "$scratch/learned.backup"; else rm -f "$scratch/learned.backup"; fi
+  # Cases are written for an app that has learned nothing yet.
+  rm -f "$learned"
+  pkill -x keyboard-itda || true
+  sleep 0.5
+  open "$HOME/Applications/keyboard-itda.app"
+  sleep 3
 fi
 # Calling the converter directly races the installed app's own automatic conversion, so
 # that app is quit for the run and started again afterwards.

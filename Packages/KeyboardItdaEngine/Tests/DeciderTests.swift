@@ -6,7 +6,7 @@ import Testing
 /// measured by `Tools/langpack eval`; these pin the cases the product is about.
 @Suite("Decider on the ko-en pack")
 struct DeciderTests {
-    static let decider: Decider? = {
+    nonisolated(unsafe) static let decider: Decider? = {
         // Tests/ → KeyboardItdaEngine/ → Packages/ → repository root.
         let root = String(#filePath).split(separator: "/").dropLast(4).joined(separator: "/")
         func read(_ name: String) -> String? {

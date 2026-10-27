@@ -89,17 +89,22 @@ enum Probe {
 
     struct Stop: Error { let reason: String }
 
-    /// `--via-app --preview`: the installed app's label by the caret while a word is typed,
-    /// no space. Whether it is on screen is read from the window list; a screenshot of each
-    /// case goes to App/.build/probe for a look at the text.
-    private static let previewCases: [(name: String, startIn: InputMode, typed: String, shows: Bool)] = [
-        ("한글 상태로 claude가", .korean, "clauderk", true),
-        ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", true),
-        ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", false),
-        ("영문 상태로 바르게 hello", .english, "hello", false),
-        // The caret taken back to a word: its other reading, whatever the word.
-        ("되돌아간 영문 단어 → 한", .english, "the dl ◀", true),
-        ("되돌아간 한글 단어 → A", .korean, "dkssud ◀", true),
+    /// `--via-app --preview`: the installed app's label by the caret while a word is typed
+    /// (no space), or after the caret is taken back to a word. The label's text is read
+    /// from the app through Accessibility; `--shots` also saves a screenshot of each case
+    /// to App/.build/probe.
+    private static let previewCases: [(name: String, startIn: InputMode, typed: String, label: String?)] = [
+        ("한글 상태로 claude가", .korean, "clauderk", "claude가"),
+        ("영문 상태로 안녕하세요", .english, "dkssudgktpdy", "안녕하세요"),
+        ("한글 상태로 바르게 안녕하세요", .korean, "dkssudgktpdy", nil),
+        ("영문 상태로 바르게 hello", .english, "hello", nil),
+        // The caret taken back to a word: what the switch would make of it.
+        ("되돌아간 영문 단어 → 한", .english, "the gk ◀", "하"),
+        ("되돌아간 한글 단어 → A", .korean, "dkssud ◀", "dkssud"),
+        // The person's own case: ghostty typed in Korean mode, then (claude code) after it,
+        // and the caret taken back over the brackets to the word, which converted at the
+        // bracket: the label offers the other reading back.
+        ("괄호 너머로 되돌아가기", .korean, "ghostty(claude code)" + String(repeating: "◀", count: 13), "홴ㅅ쇼"),
     ]
 
     @MainActor
@@ -114,24 +119,21 @@ enum Probe {
                 try await pause(150)
                 try await type(testCase.typed)
                 // A terminal's caret is looked for again for up to 0.9 s.
-                try await pause(inTerminal ? 1300 : 400)
-                let label = previewLabelFrame()
-                let shot = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-                    .appendingPathComponent("../probe/preview-\(index).png").standardized.path
-                let capture = Process()
-                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                capture.arguments = ["-x", shot]
-                try? capture.run()
-                capture.waitUntilExit()
-                if inTerminal {
-                    let rows = (ScreenText.focusedValue() ?? "").split(separator: "\n", omittingEmptySubsequences: false)
-                    let shown = rows.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
-                    print("  화면 \(rows.count)행, 글자 있는 행: \(shown.map { "\($0.offset):\($0.element.trimmingCharacters(in: .whitespaces))" })")
-                    print("  커서 추정: \(ScreenText.terminalCaret(before: testCase.typed, pendingColumns: 0).map { "\($0)" } ?? "없음")")
+                try await pause(inTerminal ? 1300 : 500)
+                let frame = previewLabelFrame()
+                let text = frame == nil ? nil : previewLabelText()
+                if CommandLine.arguments.contains("--shots") {
+                    let shot = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+                        .appendingPathComponent("../probe/preview-\(index).png").standardized.path
+                    let capture = Process()
+                    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    capture.arguments = ["-x", shot]
+                    try? capture.run()
+                    capture.waitUntilExit()
                 }
-                let passed = (label != nil) == testCase.shows
+                let passed = text == testCase.label
                 if !passed { failures += 1 }
-                print("\(testCase.name)\t\(passed ? "통과" : "실패")\t표시 \(label.map { "\($0)" } ?? "없음") (기대: \(testCase.shows ? "표시" : "없음"))\t\(shot)")
+                print("\(testCase.name)\t\(passed ? "통과" : "실패")\t말풍선 \(text ?? "없음") (기대: \(testCase.label ?? "없음"))\t위치 \(frame.map { "\($0)" } ?? "-")")
                 // A space would convert it; clear instead.
                 try await clear()
             }
@@ -157,6 +159,88 @@ enum Probe {
             return CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: height)
         }
         return nil
+    }
+
+    /// The label's word, read from the installed app's windows: the longest text there that
+    /// is not the badge (한, A) or the hint (⌘).
+    private static func previewLabelText() -> String? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.keyboarditda.mac").first
+        else { return nil }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var texts: [String] = []
+        func walk(_ node: AXUIElement, depth: Int) {
+            guard depth < 8 else { return }
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXValueAttribute as CFString, &value) == .success,
+               let text = value as? String, !text.isEmpty {
+                texts.append(text)
+            }
+            var children: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &children) == .success,
+                  let list = children as? [AXUIElement] else { return }
+            for child in list { walk(child, depth: depth + 1) }
+        }
+        var windows: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windows) == .success,
+              let list = windows as? [AXUIElement] else { return nil }
+        for window in list { walk(window, depth: 0) }
+        return texts.filter { !["한", "A", "⌘"].contains($0) }.max { $0.count < $1.count }
+    }
+
+    /// `--via-app --sentences <file> [--start english|korean] [--limit n]`: types each
+    /// scenario sentence with real keys, never switching the input source (the person who
+    /// forgot to), then a space, and prints what the field shows.
+    @MainActor
+    private static func runSentences(sources: InputSources) async -> Bool {
+        let arguments = CommandLine.arguments
+        guard let path = arguments.firstIndex(of: "--sentences").map({ arguments[$0 + 1] }),
+              let file = try? String(contentsOfFile: path, encoding: .utf8)
+        else { print("문장 파일 없음"); return false }
+        let start: InputMode = arguments.firstIndex(of: "--start").map { arguments[$0 + 1] == "korean" ? .korean : .english } ?? .english
+        let limit = arguments.firstIndex(of: "--limit").flatMap { Int(arguments[$0 + 1]) } ?? .max
+        let sentences = file.split(separator: "\n").filter { !$0.hasPrefix("#") && $0.contains("\t") }
+            .map { String($0.split(separator: "\t", maxSplits: 1)[1]) }.prefix(limit)
+        var right = 0, done = 0
+        do {
+            for sentence in sentences {
+                sources.select(.english)
+                try await pause(80)
+                try await clear()
+                sources.select(start)
+                try await pause(150)
+                var keys = ""
+                for character in sentence + " " {
+                    if character.unicodeScalars.allSatisfy({ $0.value >= 0x1100 }),
+                       let strokes = TwoSetKorean.decompose(String(character)) {
+                        keys += strokes.typedText
+                    } else {
+                        keys.append(character)
+                    }
+                }
+                try await type(keys)
+                try await pause(settle + 300)
+                let shown = inTerminal ? readWrapped() : trimmed(ScreenText.focusedValue() ?? "?")
+                done += 1
+                let ok = shown.lowercased() == sentence.lowercased()
+                if ok { right += 1 }
+                print("\(ok ? "✓" : "✗")\t\(sentence)\t→ \(shown)")
+            }
+        } catch let stop as Stop {
+            print("중단: \(stop.reason)")
+        } catch {}
+        sources.restoreStartup()
+        print("문장 \(right)/\(done) 일치")
+        return right == done
+    }
+
+    /// A terminal's prompt line, joined back where it wrapped.
+    private static func readWrapped() -> String {
+        let rows = (ScreenText.focusedValue() ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+            .map { String($0.reversed().drop { $0 == " " }.reversed()) }
+            .filter { !$0.isEmpty }
+        var line = rows.joined()
+        if line.hasPrefix("> ") { line.removeFirst(2) }
+        return trimmed(line)
     }
 
     /// `--terminal`: the same cases at a bare zsh prompt in Terminal.app, the path a
@@ -216,6 +300,7 @@ enum Probe {
         var failures = 0
         print("case\tresult\tscreen\tsource\tafter\tscreen_check\ttotal_ms")
         if CommandLine.arguments.contains("--preview") { return await runPreview(sources: sources) }
+        if CommandLine.arguments.contains("--sentences") { return await runSentences(sources: sources) }
         do {
             // A terminal has no screen check, so a wrong buffer is not caught there.
             let automatic = CommandLine.arguments.contains("--auto")
