@@ -129,14 +129,17 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
     }
 
     // English words inside Korean sentences: the particle rule is live there.
-    var keepEnInKorean = Tally()
+    var keepEnInKorean = Tally(), keepEnFirst = Tally()
     for (word, count) in englishWordsToTest {
         let right = decider.verdict(word: word, trailing: " ", screen: .english, previousWasKorean: true)
         keepEnInKorean.add(right.plan == nil, count, "\(word) → \(right.plan?.insert ?? "") \(right.reason.rawValue)")
+        // First word of a message, or after a click: nothing known before it.
+        let first = decider.verdict(word: word, trailing: " ", screen: .english, previousWasKorean: nil)
+        keepEnFirst.add(first.plan == nil, count, "\(word) → \(first.plan?.insert ?? "") \(first.reason.rawValue)")
     }
 
     // English name + particle typed all in English mode (Python은 as Pythondms).
-    var mixed = Tally(), mixedWrong = 0.0
+    var mixed = Tally(), mixedWrong = 0.0, mixedFirst = Tally()
     for (token, count) in try readCounts(raw.appendingPathComponent("ko/mixed_eval.tsv")) {
         guard let start = token.firstIndex(where: { !$0.isASCII }) else { continue }
         let particle = String(token[start...])
@@ -146,6 +149,9 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
         let insert = verdict.plan.map { String(typed.dropLast($0.deleteCount - 1)) + $0.insert }
         mixed.add(insert == token + " ", count, "\(token)/\(typed) → \(insert ?? "그대로") \(verdict.reason.rawValue) \(String(format: "%.2f", verdict.margin))")
         if verdict.plan != nil && insert != token + " " { mixedWrong += count }
+        let first = decider.verdict(word: typed, trailing: " ", screen: .english, previousWasKorean: nil)
+        let firstInsert = first.plan.map { String(typed.dropLast($0.deleteCount - 1)) + $0.insert }
+        mixedFirst.add(firstInsert == token + " ", count, "\(token)/\(typed) → \(firstInsert ?? "그대로") \(first.reason.rawValue)")
     }
 
     if verbose {
@@ -154,8 +160,11 @@ func evaluate(pack: URL, raw: URL, decider: Decider, verbose: Bool) throws -> (r
         print("영어를 한글 상태로 침 → 복원       \(pct(restoreEn.rate))  (\(oov ? "처음 보는 영어 단어 \(Int(restoreEn.total))개, 단어당 1" : "영어 단어 빈도 가중"))")
         print("영어를 영문 상태로 침 → 잘못 바꿈   \(pct(100 - keepEn.rate))")
         print("영어를 한국어 문장 속에서 영문 상태로 침 → 잘못 바꿈 \(pct(100 - keepEnInKorean.rate))")
+        print("영어를 문장 맨 앞에서 영문 상태로 침 → 잘못 바꿈 \(pct(100 - keepEnFirst.rate))")
         print("영문+조사 → 복원 \(pct(mixed.rate)), 엉뚱하게 바꿈 \(pct(mixedWrong / max(mixed.total, 1) * 100))  (\(Int(mixed.total)))")
-        for (title, tally) in [("잘못 바꾼 영어 (상위)", keepEn), ("한국어 문장 속 잘못 바꾼 영어", keepEnInKorean), ("잘못 바꾼 한국어 (상위)", keepKo),
+        print("영문+조사가 문장 맨 앞 → 복원 \(pct(mixedFirst.rate))")
+        for (title, tally) in [("잘못 바꾼 영어 (상위)", keepEn), ("한국어 문장 속 잘못 바꾼 영어", keepEnInKorean),
+                               ("문장 맨 앞 잘못 바꾼 영어", keepEnFirst), ("문장 맨 앞 영문+조사 실패", mixedFirst), ("잘못 바꾼 한국어 (상위)", keepKo),
                                ("못 고친 한국어 (상위)", restoreKo), ("못 고친 영어 (상위)", restoreEn),
                                ("영문+조사 실패", mixed)] {
             print("-- \(title)")

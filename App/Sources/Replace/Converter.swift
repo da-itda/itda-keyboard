@@ -117,6 +117,7 @@ final class Converter {
                 EventPoster.text(plan.insert)
                 // The app is in English now, whichever mode the word was typed in.
                 if plan.target == .korean { switchSource(to: .korean, from: .english) }
+                confirmSource(plan.target)
                 let replaceMs = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
                 replaced()
 
@@ -144,6 +145,16 @@ final class Converter {
         }
 
         judge(attempt: 0)
+    }
+
+    /// The focused app now and then takes the TSM request without switching (probe
+    /// 2026-10-27: 2 of 6 switch cases in a row, the next key typed English). Ask again.
+    private func confirmSource(_ mode: InputMode) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [self] in
+            guard let current = inputSources.currentMode, current != mode else { return }
+            log.notice("input source did not follow; asking again")
+            inputSources.select(mode)
+        }
     }
 
     private func switchSource(to mode: InputMode, from current: InputMode) {

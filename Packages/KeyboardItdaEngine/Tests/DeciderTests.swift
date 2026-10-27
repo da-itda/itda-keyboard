@@ -58,21 +58,27 @@ struct DeciderTests {
         #expect(try fixed("Yorkrk", .english, after: false) == nil)
     }
 
-    @Test func unknownNameNeedsKoreanBeforeOrLearning() throws {
-        // ghostty에서: no list knows ghostty; after a Korean word its English look is enough …
+    @Test func unknownNameSplitsUnlessEnglishGoesOn() throws {
+        // ghostty에서: no list knows ghostty; its English look is enough after Korean …
         #expect(try fixed("ghosttydptj", .english, after: true) == "에서 ")
-        // … at the start of a sentence it is left for the switch …
-        #expect(try fixed("ghosttydptj", .english, after: nil) == nil)
-        // … and once the switch taught it, it splits there too.
-        #expect(try fixed("ghosttyrk", .english, after: nil, learned: ["ghostty": .english]) == "가 ")
+        // … and at the start of a message …
+        #expect(try fixed("ghosttydptj", .english, after: nil) == "에서 ")
+        // … but not inside an English sentence.
+        #expect(try fixed("ghosttyrk", .english, after: false) == nil)
+    }
+
+    @Test func listedEnglishWordIsNotSplitOnLooksAlone() throws {
+        #expect(try fixed("woodwork", .english, after: true) == nil)
+        #expect(try fixed("clockwork", .english, after: nil) == nil)
     }
 
     @Test func particleAfterANameThatAlsoReadsAsKorean() throws {
         // slack도 typed in English mode shows 님차도 in the other reading, nothing broken.
         #expect(try fixed("slackeh", .english, after: true) == "도 ")
         #expect(try fixed("figmafmf", .english, after: true) == "를 ")
-        // Without Korean before, it is left for the switch.
-        #expect(try fixed("slackeh", .english, after: nil) == nil)
+        // At the start of a message too, but not after English.
+        #expect(try fixed("slackeh", .english, after: nil) == "도 ")
+        #expect(try fixed("slackeh", .english, after: false) == nil)
         // 덱은 typed on purpose stays, though `epr` is listed English.
         #expect(try fixed("eprdms", .korean, after: true) == nil)
         // A whole that is a Korean word converts whole: goeh is 해도, not go도.

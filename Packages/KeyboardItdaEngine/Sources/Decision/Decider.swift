@@ -62,8 +62,8 @@ public struct Decider: Sendable {
     /// - Parameters:
     ///   - word: the key buffer as US-typed text; `trailing` is the boundary typed after it.
     ///   - screen: the input mode the word was typed in.
-    ///   - previousWasKorean: the language of the word before, nil when unknown. A particle
-    ///     is split off only after Korean: `New York` is not `New Yo가`.
+    ///   - previousWasKorean: the language of the word before, nil when unknown. No particle
+    ///     is split off after English: `New York` is not `New Yo가`.
     public func verdict(word: String, trailing: String, screen: InputMode,
                         previousWasKorean: Bool? = nil) -> Verdict {
         guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
@@ -95,18 +95,20 @@ public struct Decider: Sendable {
 
         // An English name with a Korean particle typed straight after it (spec 5.2.1).
         // The plan splits off the longest particle, so that is the one judged.
-        // A head that only looks English needs Korean before it; a known one does not.
+        // A particle straight after English is Korean, unless an English sentence is going
+        // on (New Yorkrk). A head that only looks English must not make a listed English
+        // word of the whole (woodwork is not woodwo가).
         if broken || englishCapital, english < thresholds.commonEnglish, previousWasKorean != false,
            let split = JosaSplitter.candidates(typed: String(piece)).first {
             let evidence = englishEvidence(split.head)
-            if evidence == .known || (evidence == .pattern && previousWasKorean == true) {
+            if evidence == .known || (evidence == .pattern && english < thresholds.knownEnglish) {
                 return verdict(true, .particle)
             }
         }
         // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
-        // English head, Korean before, and a whole that is a word in neither list. On a
+        // English head and a whole that is a word in neither list. On a
         // Korean screen the head must also look English by its keys: 덱은 is not epr은.
-        if !broken, previousWasKorean == true, english < thresholds.knownEnglish,
+        if !broken, previousWasKorean != false, english < thresholds.knownEnglish,
            koreanCount < thresholds.commonKorean,
            let split = JosaSplitter.candidates(typed: String(piece)).first,
            split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,

@@ -62,8 +62,11 @@ enum Probe {
              expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 ghostty가 하", pressSwitch: false),
         Case(name: "한글로도 읽히는 이름+조사", startIn: .korean, typed: "dkssud ⇄slackeh ", expected: "안녕 slack도 ",
              expectedSource: .korean, thenType: "gk", expectedAfter: "안녕 slack도 하", pressSwitch: false),
-        Case(name: "놓친 단어는 스위치", startIn: .english, typed: "ghosttydptj ", expected: "ghostty에서 ",
-             expectedSource: .korean, thenType: "", expectedAfter: "ghostty에서 "),
+        Case(name: "문장 맨 앞 이름+조사", startIn: .english, typed: "ghosttydptj ", expected: "ghostty에서 ",
+             expectedSource: .korean, thenType: "", expectedAfter: "ghostty에서 ", pressSwitch: false),
+        // Two keys are too few to judge alone, so they are the switch's.
+        Case(name: "놓친 단어는 스위치", startIn: .english, typed: "rk ", expected: "가 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "가 하"),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
              expectedSource: .english, thenType: "", expectedAfter: "rkskek ", terminalOnly: true),
         Case(name: "되돌린 단어는 학습됨", startIn: .english, typed: "rkskek ", expected: "rkskek ",
