@@ -6,6 +6,10 @@ as extract_kowiki.py) are used, so the decision engine never saw their words. Th
 is written as scenario lines: `위키혼합` for sentences with Latin letters in them, `위키`
 for the rest.
 
+With `--split train` the sample comes from the other articles instead, the ones the pack
+was built from: sentences for `langpack gen` to make training examples of (data/train/).
+Those never overlap the held-out ones the engine is checked on.
+
 Output (data/raw/ko/sentences_eval.tsv, not committed): Korean Wikipedia, CC BY-SA 4.0.
 """
 from pathlib import Path
@@ -34,6 +38,7 @@ def main():
     parser.add_argument("--mixed", type=int, default=200)
     parser.add_argument("--plain", type=int, default=100)
     parser.add_argument("--seed", type=int, default=27)
+    parser.add_argument("--split", choices=["heldout", "train"], default="heldout")
     args = parser.parse_args()
 
     mixed, plain = [], []
@@ -46,7 +51,7 @@ def main():
             elif tag == "text":
                 body = element.text or ""
                 if (body and not body.lstrip().lower().startswith("#redirect") and ":" not in title
-                        and zlib.crc32(title.encode()) % 10 == 0):
+                        and (zlib.crc32(title.encode()) % 10 == 0) == (args.split == "heldout")):
                     for line in extract.clean(body).splitlines():
                         for sentence in SENTENCE_END.split(line.strip()):
                             sentence = " ".join(sentence.split())

@@ -6,6 +6,9 @@ import KeyboardItdaEngine
 //
 // --holdout leaves every tenth English word out of the pack, so eval can measure English
 // words the engine has never seen. The shipped pack is built without it.
+// --hide leaves out another tenth of each language's words past the 20,000 most used
+// (`isHidden`; an unknown word is a rare one, never 있는): the pack that `langpack gen`
+// makes training examples with, so the engine practises unknown words.
 
 /// Wikipedia layout words that survive the markup stripping.
 let markupWords: Set<String> = ["분류", "섬네일", "파일", "그림"]
@@ -36,11 +39,24 @@ func isHeldOut(_ word: String) -> Bool {
     word.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 10 == 0
 }
 
-func build(raw: URL, out: URL, holdout: Bool) throws {
+/// A tenth of both languages' words, apart from the held-out tenth: hidden from the pack
+/// training examples are made with.
+let hiddenFromRank = 20000
+
+func isHidden(_ word: String) -> Bool {
+    word.unicodeScalars.reduce(UInt32(13)) { ($0 &* 37) &+ $1.value } % 10 == 3
+}
+
+func build(raw: URL, out: URL, holdout: Bool, hide: Bool = false) throws {
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-    let korean = try readCounts(raw.appendingPathComponent("ko/eojeol_train.tsv"))
-        .filter { !markupWords.contains($0.0) && $0.1 >= 2 }
+    func common(_ rows: [(String, Double)]) -> Set<String> {
+        Set(rows.sorted { $0.1 > $1.1 }.prefix(hiddenFromRank).map(\.0))
+    }
+    let allKorean = try readCounts(raw.appendingPathComponent("ko/eojeol_train.tsv"))
+    let commonKorean = hide ? common(allKorean) : []
+    let korean = allKorean
+        .filter { !markupWords.contains($0.0) && $0.1 >= 2 && !(hide && isHidden($0.0) && !commonKorean.contains($0.0)) }
     var koreanCounts: [String: Double] = [:]
     var koreanGrams: [String: Double] = [:]
     for (word, count) in korean {
@@ -58,14 +74,16 @@ func build(raw: URL, out: URL, holdout: Bool) throws {
     var dropped: [String] = []
     var englishRows: [(String, Double)] = []
     var englishGrams: [String: Double] = [:]
-    for (word, count) in try readCounts(raw.appendingPathComponent("en/words.tsv")) {
+    let allEnglish = try readCounts(raw.appendingPathComponent("en/words.tsv"))
+    let commonEnglish = hide ? common(allEnglish) : []
+    for (word, count) in allEnglish {
         guard let keys = KeyStroke.keys(typed: word) else { continue }
         let reading = TwoSetKorean.compose(keys)
         if !dictionary.contains(word), (koreanCounts[reading] ?? 0) >= 50 {
             dropped.append(word)
             continue
         }
-        if holdout && isHeldOut(word) { continue }
+        if holdout && isHeldOut(word) || hide && isHidden(word) && !commonEnglish.contains(word) { continue }
         englishRows.append((word, count))
         KeyModel.count(KeyModel.englishKeys(word), weight: weight(count), into: &englishGrams)
     }
@@ -291,7 +309,7 @@ let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
 case "build":
     try build(raw: URL(fileURLWithPath: arguments[2]), out: URL(fileURLWithPath: arguments[3]),
-              holdout: arguments.contains("--holdout"))
+              holdout: arguments.contains("--holdout"), hide: arguments.contains("--hide"))
 case "eval":
     oov = arguments.contains("--oov")
     let pack = URL(fileURLWithPath: arguments[2]), raw = URL(fileURLWithPath: arguments[3])
@@ -320,6 +338,8 @@ case "dictwords":
     print("\(kept.count) words → \(arguments[2])")
 case "early":
     try Early.main(arguments: arguments)
+case "gen":
+    try Generate.main(arguments: arguments)
 case "simulate":
     try Simulation.main(arguments: arguments)
 case "replay":
