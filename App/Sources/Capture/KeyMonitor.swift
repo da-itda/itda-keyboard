@@ -38,6 +38,8 @@ final class KeyMonitor {
     var isPaused = false
     /// The frontmost app is one keyboard-itda stays out of (ExcludedApps).
     var isExcluded = false
+    /// The screen is locked: whatever app is reported in front, every key goes by untouched.
+    var isLocked = false
 
     private var tap: CFMachPort?
     private var held: [CGEvent] = []
@@ -138,7 +140,7 @@ final class KeyMonitor {
             if rightCommandDownAt != nil { keyPressedWithRightCommand = true }
             // A click does not move a terminal's cursor (a shell, Claude Code's input), so
             // the word before it is still there for the switch.
-            if !ScreenText.frontmostIsTerminal, !isExcluded, !IsSecureEventInputEnabled() { onClick?() }
+            if !ScreenText.frontmostIsTerminal, !isExcluded, !isLocked, !IsSecureEventInputEnabled() { onClick?() }
             return pass
         case .scrollWheel:
             // ⌘-scroll zooms.
@@ -170,6 +172,8 @@ final class KeyMonitor {
             if keyCode == kVK_ANSI_P { onTogglePause?(); return nil }
         }
 
+        // Locked: not even read as a shortcut, so nothing asks the lock screen anything.
+        if isLocked { return pass }
         if isPaused || isExcluded || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
             || flags.contains(.maskAlphaShift) {
             onShortcut?(keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand))
@@ -204,7 +208,7 @@ final class KeyMonitor {
             keyPressedWithRightCommand = false
         } else if let downAt = rightCommandDownAt {
             rightCommandDownAt = nil
-            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused, !isExcluded, !IsSecureEventInputEnabled() {
+            if !keyPressedWithRightCommand, now - downAt < 0.5, !isPaused, !isExcluded, !isLocked, !IsSecureEventInputEnabled() {
                 // Act after the tap has handed this event back.
                 DispatchQueue.main.async { [weak self] in self?.onConvert?(now) }
             }

@@ -167,6 +167,19 @@ final class AppModel: ObservableObject {
         monitor.onReset = { [weak self] in self?.resetAll() }
         monitor.onTogglePause = { [weak self] in self?.togglePause() }
         inputSources.onChange = { [weak self] in self?.refreshSource() }
+        // The lock screen is never followed: keys there go by untouched and unlogged.
+        for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.monitor.isLocked = locked
+                    self.session.contextLost()
+                    self.preview.hide()
+                    self.log.notice("screen \(locked ? "locked" : "unlocked", privacy: .public)")
+                }
+            }
+        }
+        monitor.isLocked = Self.screenIsLocked
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -186,6 +199,12 @@ final class AppModel: ObservableObject {
         refreshPermissions()
         if !accessibility || !inputMonitoring { Permissions.request() }
         startTapWhenAllowed()
+    }
+
+    /// Whether the session's screen is locked now (at launch; notifications after that).
+    private static var screenIsLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     func stop() {
@@ -408,6 +427,8 @@ final class AppModel: ObservableObject {
     }
 
     private func readField() {
+        // Nothing is asked of an app keyboard-itda stays out of, or of the lock screen.
+        guard !inExcludedApp, !monitor.isLocked else { return }
         let kind = ScreenText.focusedFieldKind()
         let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
         guard slot != fieldSlot || kind != fieldKind else { return }

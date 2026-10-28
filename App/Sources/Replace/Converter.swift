@@ -42,8 +42,9 @@ final class Converter {
     /// switching at all: the boundary is let through to commit the syllable, and text events
     /// type English in Korean mode too. Each switch makes macOS draw its input source label
     /// by the caret, so two switches there and back were two for nothing.
-    /// `defaults write com.keyboarditda.mac koreanStaysKorean -bool false` switches as before.
-    static let koreanStaysKorean = UserDefaults.standard.object(forKey: "koreanStaysKorean") as? Bool ?? true
+    /// Off until checked in real apps; `defaults write com.keyboarditda.mac koreanStaysKorean
+    /// -bool true` turns it on.
+    static let koreanStaysKorean = UserDefaults.standard.object(forKey: "koreanStaysKorean") as? Bool ?? false
 
     private let inputSources: InputSources
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "replace")
