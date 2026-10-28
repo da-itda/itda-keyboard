@@ -75,8 +75,21 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(switchWhileTyping, forKey: "switchWhileTyping")
             session.switchWhileTyping = switchWhileTyping
+        session.earlySwitch = earlySwitch
         }
     }
+    /// A word is switched from its first 2–4 keys when the two languages' odds say so.
+    @Published var earlySwitch = UserDefaults.standard.object(forKey: "earlySwitch") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(earlySwitch, forKey: "earlySwitch")
+            session.earlySwitch = earlySwitch
+        }
+    }
+    /// The person's fixes per app and kind of field, leaning the first-keys decision there.
+    private var adaptation: Adaptation = UserDefaults.standard.data(forKey: "fieldAdaptation")
+        .flatMap { try? JSONDecoder().decode(Adaptation.self, from: $0) } ?? Adaptation()
+    private var fieldKind: FieldKind = .text
+    private var fieldSlot = ""
     /// Taking the caret back to a word shows it read in the other language.
     @Published var showsCheck = UserDefaults.standard.object(forKey: "showsCheck") as? Bool ?? true {
         didSet {
@@ -138,13 +151,15 @@ final class AppModel: ObservableObject {
         monitor.onKey = { [weak self] key in self?.keyPressed(key) ?? false }
         monitor.onShortcut = { [weak self] switchesSource in
             guard let self else { return }
-            if !switchesSource { self.session.contextLost() }
+            // ⌘L, ⌘T and the like move the keyboard to another field.
+            if !switchesSource { self.session.contextLost(); self.refreshField() }
             self.labelAfterKey()
         }
         monitor.onClick = { [weak self] in
             DevTypingLog.write("편집", ["key": "클릭"])
             self?.session.contextLost()
             self?.caretRests()
+            self?.refreshField()
         }
         monitor.onReset = { [weak self] in self?.resetAll() }
         monitor.onTogglePause = { [weak self] in self?.togglePause() }
@@ -156,11 +171,13 @@ final class AppModel: ObservableObject {
                 self?.session.contextLost()
                 self?.preview.hide()
                 self?.refreshExcluded()
+                self?.refreshField()
             }
         }
         learnedChanged()
         lastMode = inputSources.currentMode
         refreshExcluded()
+        refreshField()
         loadLanguagePack()
         refreshSource()
         refreshPermissions()
@@ -220,7 +237,9 @@ final class AppModel: ObservableObject {
         case .left: DevTypingLog.write("편집", ["key": "←"])
         case .right: DevTypingLog.write("편집", ["key": "→"])
         case .caretElsewhere: DevTypingLog.write("편집", ["key": "↕"])
-        case .reset: DevTypingLog.write("편집", ["key": "⏎ 등"])
+        case .reset:
+            DevTypingLog.write("편집", ["key": "⏎ 등"])
+            refreshField()  // Tab moves to the next field
         default: break
         }
         carryOut(effects)
@@ -287,7 +306,12 @@ final class AppModel: ObservableObject {
         }
         for lesson in effects.learned {
             remember(lesson.keys, meant: lesson.meant)
-            DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영"])
+            // The place leans toward what the person meant there, from now on.
+            adaptation.record(slot: fieldSlot, meant: lesson.meant)
+            session.englishBias = adaptation.englishBias(slot: fieldSlot, kind: fieldKind)
+            UserDefaults.standard.set(try? JSONEncoder().encode(adaptation), forKey: "fieldAdaptation")
+            DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영",
+                                      "field": fieldSlot, "bias": (session.englishBias * 100).rounded() / 100])
         }
         if let note = effects.note {
             DevTypingLog.write("단어", [
@@ -340,6 +364,20 @@ final class AppModel: ObservableObject {
                                   let choice = carried.map { TypingSession.Choice(screen: $0.0, plan: $0.1) }
                                   self.carryOut(self.session.finished(conversion, carried: choice))
                               })
+        }
+    }
+
+    /// The kind of field with the keyboard and how English leans there. Read after the
+    /// event that may have moved focus, off the tap's own turn.
+    private func refreshField() {
+        DispatchQueue.main.async { [self] in
+            let kind = ScreenText.focusedFieldKind()
+            let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
+            guard slot != fieldSlot || kind != fieldKind else { return }
+            fieldKind = kind
+            fieldSlot = slot
+            session.englishBias = adaptation.englishBias(slot: slot, kind: kind)
+            DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
         }
     }
 
@@ -486,7 +524,7 @@ final class AppModel: ObservableObject {
         if mode != lastMode, ProcessInfo.processInfo.systemUptime > ignoreSourceChangesUntil {
             DevTypingLog.write("입력 소스", ["to": mode == .korean ? "한" : mode == .english ? "영" : "-",
                                          "word": session.buffer.current])
-            session.sourceSwitched(from: lastMode)
+            carryOut(session.sourceSwitched(from: lastMode))
         }
         lastMode = mode
         switch inputSources.currentMode {

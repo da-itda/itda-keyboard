@@ -21,6 +21,7 @@ enum Replay {
         }
         let text = try String(contentsOfFile: arguments[3], encoding: .utf8)
         var changed: [String] = [], convertedNow: [String] = [], switchedWhileTyping: [String] = []
+        var earlyAgreed = 0, earlyDisagreed: [String] = []
         var total = 0
         for line in text.split(separator: "\n") {
             guard let data = line.data(using: .utf8),
@@ -52,6 +53,19 @@ enum Replay {
                 + "  [\(verdict.reason.rawValue) \(String(format: "%.2f", verdict.margin)), 이전 \(event["previous"] as? String ?? "?")]"
             if result != then { changed.append(row + "  (그때 \(then.trimmingCharacters(in: .whitespaces)))") }
             if verdict.plan != nil { convertedNow.append(row) }
+            // Switched from its first keys by the odds: agrees with the space then, or not.
+            if let at = (decider.thresholds.earlyFrom...decider.thresholds.earlyUntil).first(where: { length in
+                length <= keys.count && decider.earlyOtherLanguage(word: String(keys.prefix(length)), screen: screen)
+            }) {
+                let other = TypingSession.reading(keys, screen == .korean ? .english : .korean)
+                let thenText = then.trimmingCharacters(in: .whitespaces)
+                let row = "\(clock) \(screenText) \(TypingSession.reading(String(keys.prefix(at)), screen))(\(keys.prefix(at))) → \(other)  (그때 \(thenText))"
+                if thenText.lowercased().hasPrefix(other.lowercased()) {
+                    earlyAgreed += 1
+                } else {
+                    earlyDisagreed.append(row)
+                }
+            }
             // Switched while typed, now: at which key, and what the word became then.
             var run = 0
             for length in stride(from: 1, through: keys.count, by: 1) {
@@ -68,6 +82,8 @@ enum Replay {
         print("단어 \(total)개 (학습·고치는 중 제외)")
         print("-- 그때와 달라진 것 \(changed.count)")
         changed.forEach { print("   " + $0) }
+        print("-- 처음 2~4키로 바꾸는 것: 그때 띄어쓰기 결과와 같음 \(earlyAgreed), 다름 \(earlyDisagreed.count)")
+        earlyDisagreed.forEach { print("   " + $0) }
         print("-- 치는 중에 바꾸는 것 \(switchedWhileTyping.count)")
         switchedWhileTyping.forEach { print("   " + $0) }
         print("-- 지금 바꾸는 것 \(convertedNow.count)")

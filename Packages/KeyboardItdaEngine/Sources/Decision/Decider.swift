@@ -32,6 +32,14 @@ public struct Decider: Sendable {
         public var switchRun = 2
         /// Also ask that the boundary would convert the keys as they stand.
         public var switchNeedsVerdict = false
+        /// Switching from the first keys (`earlyOdds`): from `earlyFrom` to `earlyUntil`
+        /// keys, when the other language is this many times e (log odds) more likely to
+        /// start so. At 5, held-out words typed right switch 0.02% (Korean) and 0.04%
+        /// (English, by use); typed in the wrong mode, Korean switches by its 2nd key 45%,
+        /// 3rd 74%, English 62% and 73% (`langpack early`, 2026-10-28).
+        public var earlyOdds = 5.0
+        public var earlyFrom = 2
+        public var earlyUntil = 4
 
         public init() {}
     }
@@ -343,6 +351,41 @@ public struct Decider: Sendable {
         }
     }
 
+    /// How much more likely the other language is to start with these keys than this one,
+    /// as natural-log odds from the two key models: no word list needed, so a word neither
+    /// list has (a name, new slang) is judged by its keys. `bias` is added for the other
+    /// language (the field, the person's own corrections there).
+    public func earlyOdds(word: String, screen: InputMode, bias: Double = 0) -> Double {
+        let korean = korean.logPrefixProbability(KeyModel.koreanKeys(word))
+        let english = english.logPrefixProbability(KeyModel.englishKeys(word))
+        return (screen == .korean ? english - korean : korean - english) + bias
+    }
+
+    /// The word being typed is the other language, told from its first keys: 2 to 4 keys
+    /// whose other reading is far likelier. A word kept in this language (learned, or a
+    /// program's name in English mode) that starts so is left alone.
+    public func earlyOtherLanguage(word: String, screen: InputMode, bias: Double = 0) -> Bool {
+        guard (thresholds.earlyFrom...thresholds.earlyUntil).contains(word.count),
+              word.allSatisfy({ $0.isASCII && $0.isLetter })
+        else { return false }
+        // Korean mode: chat shorthand (ㅋㅋ, ㅇㅋ) is not English; Shift for a double consonant
+        // (ㅉ in duW, 여쭤) is Korean, unless other capitals make it an abbreviation (PDF).
+        // English mode: Shift on a key where it types no Korean (B, M) is a capital, so English.
+        switch screen {
+        case .korean:
+            guard !Self.isChatShorthand(word),
+                  !word.contains(where: { "QWERTOP".contains($0) })
+                    || word.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) })
+            else { return false }
+        case .english: guard !word.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) else { return false }
+        }
+        let form = word.lowercased()
+        guard !learned.contains(where: { $0.value == screen && $0.key.hasPrefix(form) }),
+              screen == .korean || !fixedEnglish.contains(where: { $0.hasPrefix(form) })
+        else { return false }
+        return earlyOdds(word: word, screen: screen, bias: bias) >= thresholds.earlyOdds
+    }
+
     /// Sure enough, before the word ends, that it is typed in the wrong mode to switch the
     /// input source now: keys no word of this language starts with and a word of the other
     /// does. Spec 1.2 still holds: the rest of the word is then
@@ -484,6 +527,19 @@ public struct Decider: Sendable {
     }
 
     /// Keys that type a consonant in two-set Korean.
+    /// Consonants typed as chat (ㅋㅋㅋ, ㅇㅋ, ㄱㅅ): one consonant again and again, or a
+    /// shorthand pair and its last consonant repeated. English a and e are consonant keys
+    /// in Korean (was is ㅈㅁㄴ), so consonant keys alone are not chat.
+    static let chatPairs: Set<String> = ["ㅇㅋ", "ㄱㅅ", "ㅈㅅ", "ㅊㅋ", "ㅇㅈ", "ㅎㅇ", "ㅂㅇ", "ㅅㄱ", "ㅁㅊ", "ㄹㅇ",
+                                         "ㅈㄹ", "ㄱㄷ", "ㄴㄴ", "ㅇㅇ"]
+    static func isChatShorthand(_ keys: String) -> Bool {
+        let keys = Array(keys)
+        guard let first = keys.first, keys.allSatisfy(isConsonantKey) else { return false }
+        if keys.allSatisfy({ $0 == first }) { return true }
+        guard keys.count >= 2, let strokes = KeyStroke.keys(typed: String(keys.prefix(2))) else { return false }
+        return chatPairs.contains(TwoSetKorean.compose(strokes)) && keys.dropFirst(2).allSatisfy { $0 == keys[1] }
+    }
+
     static func isConsonantKey(_ key: Character) -> Bool {
         !"yuiophjklbnm".contains(Character(key.lowercased()))
     }

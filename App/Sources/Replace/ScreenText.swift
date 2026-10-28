@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import KeyboardItdaEngine
 import os
 
 /// Reads the few characters before the caret through Accessibility, to see which reading
@@ -28,6 +29,32 @@ enum ScreenText {
 
     static var frontmostIsTerminal: Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(terminals.contains) ?? false
+    }
+
+    private static let browsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
+        "company.thebrowser.Browser", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.Browser",
+        "com.naver.Whale", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"
+    ]
+
+    /// What kind of field has the keyboard: a browser's address bar is a one-line field of
+    /// the browser's own, outside any page (a page's fields sit in an AXWebArea).
+    static func focusedFieldKind() -> FieldKind {
+        if frontmostIsTerminal { return .terminal }
+        guard let focused = focusedElement() else { return .text }
+        let role = attribute(focused, kAXRoleAttribute) as? String
+        if attribute(focused, kAXSubroleAttribute) as? String == "AXSearchField" { return .search }
+        guard let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, browsers.contains(app),
+              role == kAXTextFieldRole || role == kAXComboBoxRole
+        else { return .text }
+        var element = focused
+        for _ in 0..<20 {
+            guard let parent = attribute(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { break }
+            element = parent as! AXUIElement
+            if attribute(element, kAXRoleAttribute) as? String == "AXWebArea" { return .text }
+        }
+        return .address
     }
 
     /// The whole value of the focused field, for the probe's checks.

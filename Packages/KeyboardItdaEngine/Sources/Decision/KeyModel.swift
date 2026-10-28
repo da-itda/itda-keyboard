@@ -64,6 +64,19 @@ public struct KeyModel: Sendable {
         return total
     }
 
+    /// Natural-log probability that a word starts with these keys: no end of word, so a
+    /// word being typed is scored by what it is so far.
+    public func logPrefixProbability(_ keys: String) -> Double {
+        var history = String(repeating: Self.start, count: Self.order - 1)
+        var total = 0.0
+        for key in keys {
+            total += log(probability(key, after: history))
+            history.removeFirst()
+            history.append(key)
+        }
+        return total
+    }
+
     /// Average per key, so words of different lengths compare.
     public func score(_ keys: String) -> Double {
         logProbability(keys) / Double(keys.count + 1)
@@ -112,7 +125,7 @@ public struct KeyModel: Sendable {
 }
 
 // Foundation-free natural log for Double.
-private func log(_ value: Double) -> Double {
+func log(_ value: Double) -> Double {
     // ln(x) = 2·atanh((x−1)/(x+1)) after scaling x into [1, 2) by powers of two.
     guard value > 0 else { return -.infinity }
     var exponent = 0

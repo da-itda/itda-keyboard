@@ -82,6 +82,8 @@ private struct MenuContent: View {
         Toggle("자동 변환", isOn: $model.automatic)
         Toggle("확실하면 치는 중에 바로 바꾸기", isOn: $model.switchWhileTyping)
             .disabled(!model.automatic)
+        Toggle("처음 2~4키로 언어를 알아채 바꾸기", isOn: $model.earlySwitch)
+            .disabled(!model.automatic || !model.switchWhileTyping)
         Picker("치는 중 말풍선", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
             ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
         }

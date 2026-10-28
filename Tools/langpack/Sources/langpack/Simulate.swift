@@ -122,6 +122,7 @@ enum Simulation {
     static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool) -> Outcome {
         var session = TypingSession(decider: decider)
         session.switchWhileTyping = ProcessInfo.processInfo.environment["SWITCH_WHILE_TYPING"] != "0"
+        session.earlySwitch = ProcessInfo.processInfo.environment["EARLY_SWITCH"] != "0"
         var field = Field(mode: policy == .allEnglish ? .english : .korean)
         var now = 0.0
         var conversions = 0
@@ -167,7 +168,7 @@ enum Simulation {
             let previous = field.mode
             field.commit()
             field.mode = mode
-            session.sourceSwitched(from: previous)
+            perform(session.sourceSwitched(from: previous))
         }
 
         let keys = keys(of: sentence + " ")

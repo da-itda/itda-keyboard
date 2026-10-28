@@ -318,6 +318,8 @@ case "dictwords":
     }).sorted()
     try (kept.joined(separator: "\n") + "\n").write(toFile: arguments[2], atomically: true, encoding: .utf8)
     print("\(kept.count) words → \(arguments[2])")
+case "early":
+    try Early.main(arguments: arguments)
 case "simulate":
     try Simulation.main(arguments: arguments)
 case "replay":

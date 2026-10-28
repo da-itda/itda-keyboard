@@ -394,4 +394,71 @@ struct TypingSessionTests {
         #expect(typed.conversions.isEmpty)
         #expect(typed.shown == "rkskek ")
     }
+
+    @Test func wrongModeIsToldFromTheFirstKeys() throws {
+        var time = 0.0
+        for (keys, start) in [("dkssudgktpdy ", InputMode.english), ("rkatkgkqslek ", .english), ("please ", .korean)] {
+            var session = try session(whileTyping: true)
+            let typed = typeFollowing(keys, &session, from: start, at: &time)
+            let first = try #require(typed.conversions.first, "\(keys)")
+            // Switched by its third key at the latest.
+            #expect(first.choices.first!.plan.deleteCount <= 3, "\(keys)")
+        }
+    }
+
+    @Test func chatInKoreanModeIsNotEnglish() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("zzz ", &session, from: .korean, at: &time)
+        #expect(typed.conversions.isEmpty)
+        #expect(typed.shown == "ㅋㅋㅋ ")
+    }
+
+    @Test func theWholeWordTakesBackAnEarlySwitch() throws {
+        // 쟈니즈 typed right: its first keys read as wis(dom), the whole word is Korean. Of
+        // the 40,000 commonest Korean words, only it and 쟈니 switch on the way at all.
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("wislwm ", &session, from: .korean, at: &time)
+        #expect(typed.conversions.first?.kind == .whileTyping)
+        #expect(typed.shown == "쟈니즈 ")
+    }
+
+    @Test func switchingBackMidWordUndoesTheSwitchAndLearns() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        var mode = InputMode.korean
+        for character in "sid" {
+            time += 0.1
+            let effects = session.key(.letter(character), screen: mode, inTerminal: false, at: time)
+            if let conversion = effects.conversion, let choice = conversion.choices.first {
+                mode = choice.plan.target
+                _ = session.finished(conversion, carried: choice)
+            }
+        }
+        #expect(mode == .english)
+        // The person switches back to Korean: the word goes back to its Korean reading.
+        let back = session.sourceSwitched(from: .english)
+        let choice = try #require(back.conversion?.choices.first)
+        #expect(choice.plan.target == .korean)
+        #expect(choice.plan.insert + TypingSession.reading(back.conversion!.composeKeys, .korean) == "냥")
+        _ = session.finished(back.conversion!, carried: choice)
+        _ = session.key(.letter("d"), screen: .korean, inTerminal: false, at: time + 0.1)
+        _ = session.key(.letter("l"), screen: .korean, inTerminal: false, at: time + 0.15)
+        let end = session.key(.boundary(" "), screen: .korean, inTerminal: false, at: time + 0.2)
+        #expect(end.conversion == nil)
+        #expect(end.learned.first?.meant == .korean)
+    }
+
+    @Test func fixesLeanThePlaceTheyWereMadeIn() {
+        var adaptation = Adaptation()
+        let address = Adaptation.slot(app: "com.apple.Safari", kind: .address)
+        #expect(adaptation.englishBias(slot: address, kind: .address) == 1)
+        for _ in 0..<3 { adaptation.record(slot: address, meant: .korean) }
+        #expect(adaptation.englishBias(slot: address, kind: .address) < 1)
+        let chat = Adaptation.slot(app: "com.kakao.KakaoTalkMac", kind: .text)
+        for _ in 0..<1000 { adaptation.record(slot: chat, meant: .english) }
+        // Never more than ±2 from the person's fixes.
+        #expect(adaptation.englishBias(slot: chat, kind: .text) == 2)
+    }
 }

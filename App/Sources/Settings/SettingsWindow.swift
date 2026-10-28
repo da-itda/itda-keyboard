@@ -31,7 +31,9 @@ struct SettingsView: View {
                 Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
                 Toggle("확실하면 치는 중에 바로 바꾸기", isOn: $model.switchWhileTyping)
                     .disabled(!model.automatic)
-                Text("어느 단어도 그렇게 시작하지 않는 키(dkssu → 안녀)면 띄어쓰기 전에 바꾸고 입력 소스도 바꿔, 나머지는 맞는 언어로 쳐집니다. 틀렸으면 오른쪽 ⌘로 되돌리고, 그 단어는 기억합니다.")
+                Toggle("처음 2~4키로 언어를 알아채 바꾸기", isOn: $model.earlySwitch)
+                    .disabled(!model.automatic || !model.switchWhileTyping)
+                Text("어느 단어도 그렇게 시작하지 않는 키(dkssu → 안녀)거나, 처음 2~4키가 다른 언어일 가능성이 훨씬 높으면(dk → 아) 띄어쓰기 전에 바꾸고 입력 소스도 바꿔, 나머지는 맞는 언어로 쳐집니다. 단어가 끝나면 단어 전체로 다시 판단해 틀렸으면 되돌립니다. 바로 입력 소스를 되돌리거나 오른쪽 ⌘로 되돌리면 그 단어를 기억하고, 그 앱·입력칸에서는 그쪽 언어로 조금 기웁니다(주소창은 처음부터 영어 쪽).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
