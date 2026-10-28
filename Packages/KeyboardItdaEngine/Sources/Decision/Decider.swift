@@ -116,6 +116,9 @@ public struct Decider: Sendable {
     /// The learned score over the rules' signals and the word before (`score.tsv`); nil
     /// leaves the rules alone.
     public var wordScore: WordScore?
+    /// Log odds added to the score per input mode, from the person's fixes where they are
+    /// typing now (`Adaptation.scoreOffset`).
+    public var scoreOffsets: [InputMode: Double] = [:]
 
     /// How English words start, for telling from two keys that a word is no English.
     public var englishStarts: WordStarts
@@ -164,7 +167,7 @@ public struct Decider: Sendable {
               let signals = signals(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
                                     ruleConverts: rules.plan != nil)
         else { return rules }
-        let probability = wordScore.probability(signals)
+        let probability = wordScore.probability(signals, offset: scoreOffsets[screen] ?? 0)
         let converts = rules.plan == nil ? probability >= wordScore.threshold : probability >= wordScore.keepBelow
         guard converts != (rules.plan != nil) else { return rules }
         if converts {

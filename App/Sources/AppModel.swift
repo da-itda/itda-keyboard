@@ -217,6 +217,7 @@ final class AppModel: ObservableObject {
                 let seconds = ProcessInfo.processInfo.systemUptime - started
                 await MainActor.run {
                     AppModel.shared.session.decider = decider
+                    AppModel.shared.applyAdaptation(save: false)
                     AppModel.shared.dropLearnedNotWorthKeeping()
                     AppModel.shared.readProgramNames()
                     AppModel.shared.packLoaded = true
@@ -317,10 +318,17 @@ final class AppModel: ObservableObject {
             remember(lesson.keys, meant: lesson.meant)
             // The place leans toward what the person meant there, from now on.
             adaptation.record(slot: fieldSlot, meant: lesson.meant)
-            session.englishBias = adaptation.englishBias(slot: fieldSlot, kind: fieldKind)
-            UserDefaults.standard.set(try? JSONEncoder().encode(adaptation), forKey: "fieldAdaptation")
+            applyAdaptation()
             DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영",
                                       "field": fieldSlot, "bias": (session.englishBias * 100).rounded() / 100])
+        }
+        if let correction = effects.correction {
+            // The score here leans toward what the fix said, from the next word on.
+            adaptation.record(slot: fieldSlot, correction)
+            applyAdaptation()
+            DevTypingLog.write("고침 반영", ["correction": "\(correction)", "field": fieldSlot,
+                                         "offsetEn": ((session.decider?.scoreOffsets[.english] ?? 0) * 100).rounded() / 100,
+                                         "offsetKo": ((session.decider?.scoreOffsets[.korean] ?? 0) * 100).rounded() / 100])
         }
         if let note = effects.note {
             DevTypingLog.write("단어", [
@@ -386,13 +394,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The first-keys lean and the score's offsets for the place being typed in, from the
+    /// person's fixes there; saved when they changed.
+    private func applyAdaptation(save: Bool = true) {
+        session.englishBias = adaptation.englishBias(slot: fieldSlot, kind: fieldKind)
+        session.decider?.scoreOffsets = [.english: adaptation.scoreOffset(slot: fieldSlot, screen: .english),
+                                        .korean: adaptation.scoreOffset(slot: fieldSlot, screen: .korean)]
+        if save { UserDefaults.standard.set(try? JSONEncoder().encode(adaptation), forKey: "fieldAdaptation") }
+    }
+
     private func readField() {
         let kind = ScreenText.focusedFieldKind()
         let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
         guard slot != fieldSlot || kind != fieldKind else { return }
         fieldKind = kind
         fieldSlot = slot
-        session.englishBias = adaptation.englishBias(slot: slot, kind: kind)
+        applyAdaptation(save: false)
         DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
     }
 

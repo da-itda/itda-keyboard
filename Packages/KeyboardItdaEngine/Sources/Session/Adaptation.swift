@@ -13,8 +13,41 @@ public enum FieldKind: String, Codable, Sendable {
 public struct Adaptation: Codable, Sendable, Equatable {
     /// Per place (`slot`): words meant in English, words meant in Korean.
     public private(set) var counts: [String: [Int]] = [:]
+    /// Per place and input mode (`slot|en`, `slot|ko`): words left as typed there and
+    /// switched by hand (missed), and words converted and undone (wrong).
+    public private(set) var corrections: [String: [Int]] = [:]
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case counts, corrections }
+
+    /// What an older version saved, without `corrections`, still reads.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        counts = try container.decodeIfPresent([String: [Int]].self, forKey: .counts) ?? [:]
+        corrections = try container.decodeIfPresent([String: [Int]].self, forKey: .corrections) ?? [:]
+    }
+
+    private static func key(_ slot: String, _ screen: InputMode) -> String { "\(slot)|\(screen == .english ? "en" : "ko")" }
+
+    public mutating func record(slot: String, _ correction: TypingSession.Correction) {
+        let (screen, index, step) = switch correction {
+        case .missed(let screen): (screen, 0, 1)
+        case .wrong(let screen): (screen, 1, 1)
+        case .withdrawn(let screen): (screen, 0, -1)
+        }
+        var pair = corrections[Self.key(slot, screen)] ?? [0, 0]
+        pair[index] = max(0, pair[index] + step)
+        corrections[Self.key(slot, screen)] = pair
+    }
+
+    /// How far the score leans toward converting words typed in `screen` mode here, as log
+    /// odds: half the log ratio of misses to wrong conversions the person fixed, within
+    /// ±1.5 so a few fixes shift the threshold without overriding the evidence of a word.
+    public func scoreOffset(slot: String, screen: InputMode) -> Double {
+        guard let pair = corrections[Self.key(slot, screen)] else { return 0 }
+        return min(1.5, max(-1.5, 0.5 * log(Double(pair[0] + 1) / Double(pair[1] + 1))))
+    }
 
     public static func slot(app: String, kind: FieldKind) -> String { "\(app)|\(kind.rawValue)" }
 

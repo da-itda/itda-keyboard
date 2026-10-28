@@ -1,3 +1,4 @@
+import Foundation
 import KeyboardItdaEngine
 import Testing
 
@@ -39,6 +40,39 @@ struct TypingSessionTests {
         #expect(conversion.kind == .undo)
         let learned = session.finished(conversion, carried: conversion.choices.first).learned
         #expect(learned.isEmpty)
+    }
+
+    /// A fix by hand says how the automatic decision did, for the place to lean on.
+    @Test func fixesByHandAreReportedAsCorrections() throws {
+        var session = try session()
+        var time = 0.0
+        // 그동안 typed in English mode converts; undone, it was wrong there.
+        #expect(type("rmehddks ", &session, mode: .english, at: &time).count == 1)
+        let undo = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
+        #expect(session.finished(undo, carried: undo.choices.first).correction == .wrong(.english))
+        // A word left as typed and switched by hand was missed; switched straight back,
+        // that is withdrawn.
+        time += 1
+        #expect(type("xptmxm ", &session, mode: .korean, at: &time).isEmpty)
+        let fix = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
+        let fixed = session.finished(fix, carried: fix.choices.first { $0.screen == .korean })
+        #expect(fixed.correction == .missed(.korean))
+        let back = try #require(session.switchPressed(at: time + 0.8, inTerminal: true) { nil }.conversion)
+        #expect(session.finished(back, carried: back.choices.first).correction == .withdrawn(.korean))
+    }
+
+    @Test func theScoreLeansWhereThePersonFixes() {
+        var adaptation = Adaptation()
+        let slot = Adaptation.slot(app: "app", kind: .text)
+        #expect(adaptation.scoreOffset(slot: slot, screen: .korean) == 0)
+        for _ in 0..<3 { adaptation.record(slot: slot, .missed(.korean)) }
+        #expect(adaptation.scoreOffset(slot: slot, screen: .korean) > 0.6)
+        #expect(adaptation.scoreOffset(slot: slot, screen: .english) == 0)
+        for _ in 0..<200 { adaptation.record(slot: slot, .wrong(.korean)) }
+        #expect(adaptation.scoreOffset(slot: slot, screen: .korean) == -1.5)
+        // Saved before corrections were kept, it still reads.
+        let old = try? JSONDecoder().decode(Adaptation.self, from: Data(#"{"counts":{"a|text":[2,1]}}"#.utf8))
+        #expect(old?.counts["a|text"] == [2, 1])
     }
 
     @Test func theWordIsFixedBeforeTheKeyThatEndedIt() throws {

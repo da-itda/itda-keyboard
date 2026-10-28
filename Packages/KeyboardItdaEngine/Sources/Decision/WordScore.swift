@@ -46,8 +46,9 @@ public struct WordScore: Sendable, Equatable {
         zip(Self.signalNames, weights).map { "\($0.0)\t\($0.1)" }.joined(separator: "\n") + "\nthreshold\t\(threshold)\nkeep_below\t\(keepBelow)\n"
     }
 
-    public func probability(_ signals: [Double]) -> Double {
-        let z = zip(weights, signals).reduce(0) { $0 + $1.0 * $1.1 }
+    /// - Parameter offset: log odds added for the place, from the person's own fixes.
+    public func probability(_ signals: [Double], offset: Double = 0) -> Double {
+        let z = zip(weights, signals).reduce(offset) { $0 + $1.0 * $1.1 }
         return 1 / (1 + exp(-z))
     }
 }

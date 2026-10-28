@@ -41,6 +41,16 @@ public struct TypingSession: Sendable {
         }
     }
 
+    /// A fix by hand, as a verdict on the automatic decision for a word typed in `screen`.
+    public enum Correction: Equatable, Sendable {
+        /// Left as typed, then switched by hand: it should have converted.
+        case missed(InputMode)
+        /// Converted, then undone: it should have been left.
+        case wrong(InputMode)
+        /// A switch taken straight back: the `missed` it counted was no miss.
+        case withdrawn(InputMode)
+    }
+
     /// A conversion for the app to carry out, then report with `finished`.
     public struct Conversion: Equatable, Sendable {
         public let id: Int
@@ -116,6 +126,9 @@ public struct TypingSession: Sendable {
         public var learned: [(keys: String, meant: InputMode)] = []
         /// Words to forget: a fix taken straight back.
         public var forgotten: [String] = []
+        /// What a fix by hand says about the automatic decision here, for the place it was
+        /// made in (`Adaptation`).
+        public var correction: Correction?
         /// Hide the label now.
         public var hideLabel = false
         /// Call `check` once the caret has rested a moment.
@@ -127,6 +140,7 @@ public struct TypingSession: Sendable {
             a.conversion == b.conversion && a.note == b.note && a.hideLabel == b.hideLabel
                 && a.checkSoon == b.checkSoon && a.forgotten == b.forgotten
                 && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
+                && a.correction == b.correction
         }
     }
 
@@ -595,6 +609,7 @@ public struct TypingSession: Sendable {
                 }
             }
             previousWasKorean = last.screen == .korean
+            effects.correction = .wrong(last.screen)
         case .manual:
             guard let target = pendingManual.removeValue(forKey: conversion.id), let carried else { return effects }
             // The word being typed, flipped whole: the keys after it go on with it (SSH, then
@@ -619,6 +634,7 @@ public struct TypingSession: Sendable {
                 if let before = last.before { learned[lesson.keys] = before } else { learned[lesson.keys] = nil }
                 if last.taught { effects.forgotten.append(lesson.keys) }
                 if let before = last.before, last.taught { effects.learned.append((lesson.keys, before)) }
+                if last.countedMiss { effects.correction = .withdrawn(last.screen) }
                 return effects
             }
             // Fixed by hand once, done automatically from now on, if the fix makes a word:
@@ -634,7 +650,11 @@ public struct TypingSession: Sendable {
                 switchedOnce[lesson.keys, default: 0] += 1
                 taught = switchedOnce[lesson.keys]! >= 2
             }
-            lastManual = (lesson.keys, learned[lesson.keys], typedCount, taught)
+            // A whole word left as typed and switched by hand was a miss here; taking back a
+            // switch while typing is the first keys' call, not the word's.
+            let missed = target.whole && !takesBackSwitchWhileTyping
+            if missed { effects.correction = .missed(carried.screen) }
+            lastManual = (lesson.keys, learned[lesson.keys], typedCount, taught, carried.screen, missed)
             if taught { effects.learned.append(learn(lesson.keys, meant: lesson.meant)) }
         }
         return effects
@@ -642,7 +662,8 @@ public struct TypingSession: Sendable {
 
     /// The last switch by hand, for taking it straight back: the word's keys, what was
     /// learned for it before, the key count then, and whether it taught anything.
-    private var lastManual: (keys: String, before: InputMode?, typedCount: Int, taught: Bool)?
+    private var lastManual: (keys: String, before: InputMode?, typedCount: Int, taught: Bool, screen: InputMode,
+                             countedMiss: Bool)?
 
     /// Learned words that would not be learned now (from before the rule, or a ⌘-click
     /// taken for the switch): 것은 kept English, aside turned to ㅁ냥ㄷ.
