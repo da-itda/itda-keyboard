@@ -10,7 +10,7 @@ import KeyboardItdaEngine
 /// thing that goes wrong. Each trial switches to the opposite of the last observed mode,
 /// types `r` 40 ms later and again 400 ms later, and records both.
 enum SwitchProbe {
-    static let methods = ["tis", "tsm", "both", "shortcut"]
+    static let methods = ["tis", "tsm", "both", "tsm+tis", "shortcut"]
 
     static func run() {
         if CommandLine.arguments.contains("--after-tsm") {
@@ -123,6 +123,10 @@ enum SwitchProbe {
         case "both":
             TISSelectInputSource(source)
             _ = FocusedAppSwitch.select(source)
+        case "tsm+tis":
+            // The app first, then the system's own record, which ⌃Space goes back from.
+            _ = FocusedAppSwitch.select(source)
+            TISSelectInputSource(source)
         case "shortcut":
             // The observed mode is known to be the other one, so "previous" is the target.
             if believed != mode { _ = EventPoster.previousInputSourceShortcut() }

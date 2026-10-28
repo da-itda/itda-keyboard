@@ -211,6 +211,10 @@ public struct Decider: Sendable {
     public func ruleVerdict(word: String, trailing: String, screen: InputMode,
                             previousWasKorean: Bool? = nil, inTerminal: Bool = false,
                             afterClosing: Bool = false) -> Verdict {
+        // ㅋㅋ, ㅠ_ㅠ, 개꿀잼ㅋㅋ, 감동.ㅠㅠ typed in Korean mode: chat, on purpose.
+        if screen == .korean, learned[word.lowercased()] == nil, Self.isKoreanChat(word) {
+            return Verdict(plan: nil, reason: .chat, margin: 0)
+        }
         if learned[word.lowercased()] == nil, let plan = tokenPlan(word: word, trailing: trailing, screen: screen) {
             return Verdict(plan: plan, reason: .token, margin: 0)
         }
@@ -580,7 +584,7 @@ public struct Decider: Sendable {
             guard let tailStrokes = KeyStroke.keys(typed: tail) else { continue }
             let tailReading = TwoSetKorean.compose(tailStrokes)
             guard tailReading.count >= 2, !tailReading.contains(where: ManualConversion.isLoneJamo),
-                  koreanWords.count(tailReading) >= thresholds.commonKorean * 10,
+                  koreanWords.count(tailReading) >= thresholds.commonShortKorean,
                   englishEvidence(head) == .known
             else { continue }
             return tail.count
@@ -604,6 +608,52 @@ public struct Decider: Sendable {
 
     static func isConsonantKey(_ key: Character) -> Bool {
         !"yuiophjklbnm".contains(Character(key.lowercased()))
+    }
+
+    /// Jamo that chat repeats on their own: ㅋㅋ, ㅎㅎ, ㅠㅠ, ㅜㅜ, ㅡㅡ, ㅉㅉ, ㅇㅇ, ㄷㄷ.
+    static let chatJamo: Set<Character> = ["ㅋ", "ㅎ", "ㅠ", "ㅜ", "ㅡ", "ㅉ", "ㅇ", "ㄷ"]
+
+    /// Keys typed in Korean mode that read as chat: a run of one chat jamo twice or more,
+    /// or a face (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ), alone or beside whole syllables (개꿀잼ㅋㅋ, ㅋㅋㅋ다,
+    /// 감동.ㅠㅠ). Lone jamo anywhere else (ㅕㄹ연까지) is no chat.
+    public static func isKoreanChat(_ typed: String) -> Bool {
+        // The screen, as two-set Korean shows the keys; other characters as they are.
+        var shown: [Character] = []
+        var run = ""
+        func flush() {
+            if !run.isEmpty, let keys = KeyStroke.keys(typed: run) { shown += Array(TwoSetKorean.compose(keys)) }
+            run = ""
+        }
+        for character in typed {
+            if character.isASCII, character.isLetter { run.append(character) } else { flush(); shown.append(character) }
+        }
+        flush()
+        var found = false
+        var index = 0
+        var left: [Character] = []
+        while index < shown.count {
+            let character = shown[index]
+            guard chatJamo.contains(character) else {
+                left.append(character)
+                index += 1
+                continue
+            }
+            var end = index
+            while end + 1 < shown.count, shown[end + 1] == character { end += 1 }
+            // A face: jamo, a mark or none, jamo (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ).
+            let face = end == index && index + 2 < shown.count && ".,_^".contains(shown[index + 1])
+                && chatJamo.contains(shown[index + 2])
+            let pair = end == index && index + 1 < shown.count && "ㅠㅜ".contains(character)
+                && "ㅠㅜ".contains(shown[index + 1])
+            if end > index || face || pair {
+                found = true
+                index = face ? index + 3 : pair ? index + 2 : end + 1
+            } else {
+                left.append(character)
+                index += 1
+            }
+        }
+        return found && !left.contains(where: ManualConversion.isLoneJamo)
     }
 
     /// One chat jamo key over and over in lower case, as typed in English mode: zz (ㅋㅋ),

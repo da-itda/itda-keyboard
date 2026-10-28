@@ -22,6 +22,19 @@ struct DeciderTests {
         return decider
     }()
 
+    @Test(arguments: ["zzzz", "zzzek", "roRnfwoazz", "skTek..zz", "rkaehd.bb", "m.m", "b_b", "bn",
+                      "gkqtlek...mm", "dlTdjTsmsep...bb", "WW"])
+    func chatInKoreanModeStays(typed: String) throws {
+        #expect(try fixed(typed, .korean) == nil)
+    }
+
+    /// Lone jamo that are no chat still convert: ㅕㄹ연까지 is no chat.
+    @Test func brokenWordsAreNoChat() {
+        #expect(!Decider.isKoreanChat("ufdusRkwl"))
+        #expect(!Decider.isKoreanChat("dpddird"))
+        #expect(Decider.isKoreanChat("zz"))
+    }
+
     @Test func theScoreLoads() throws {
         let decider = try #require(Self.decider)
         let score = try #require(decider.wordScore)

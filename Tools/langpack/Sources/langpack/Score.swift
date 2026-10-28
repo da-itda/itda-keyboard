@@ -27,6 +27,7 @@ enum Score {
         /// Keys, then what was meant, for reading the words the two disagree on.
         var label: String
         var typo = false
+        var category = ""
     }
 
     static let names = WordScore.signalNames
@@ -64,7 +65,7 @@ enum Score {
                                     rightIfConverted: converted == meant + trailing,
                                     baselineConverts: verdict.plan != nil, baselineRight: f[14] == "1",
                                     habit: f[2], hidden: f[12] == "1",
-                                    label: "\(f[4]) (\(f[9]) → \(meant)) 앞:\(f[11])", typo: f.count > 17 && f[17] == "1"))
+                                    label: "\(f[4]) (\(f[9]) → \(meant)) 앞:\(f[11])", typo: f.count > 17 && f[17] == "1", category: f[1]))
         }
         return examples
     }
@@ -193,6 +194,7 @@ enum Score {
         var byHabit: [String: (Outcome, Outcome)] = [:]
         var hidden = (Outcome(), Outcome())
         var typos = (Outcome(), Outcome())
+        var byCategory: [String: (Outcome, Outcome)] = [:]
         for (example, score) in zip(check, checkScores) {
             baselineCheck.add(example, converts: example.baselineConverts)
             modelCheck.add(example, converts: decides(example, score, threshold))
@@ -200,6 +202,10 @@ enum Score {
             pair.0.add(example, converts: example.baselineConverts)
             pair.1.add(example, converts: decides(example, score, threshold))
             byHabit[example.habit] = pair
+            var category = byCategory[example.category] ?? (Outcome(), Outcome())
+            category.0.add(example, converts: example.baselineConverts)
+            category.1.add(example, converts: decides(example, score, threshold))
+            byCategory[example.category] = category
             if example.typo {
                 typos.0.add(example, converts: example.baselineConverts)
                 typos.1.add(example, converts: decides(example, score, threshold))
@@ -227,6 +233,9 @@ enum Score {
             listed("지금 엔진만 맞게 고침") { $0.needsFix && $0.rightIfConverted && !$1 && $0.baselineConverts }
             listed("새 점수가 잘못 바꿈") { !$0.needsFix && $1 && !$0.rightIfConverted }
             listed("지금 엔진이 잘못 바꿈") { example, _ in !example.needsFix && example.baselineConverts }
+        }
+        for (name, pair) in byCategory.sorted(by: { $0.key < $1.key }) {
+            print("  [\(name)]\n    지금 엔진  \(pair.0.line)\n    새 점수    \(pair.1.line)")
         }
         if typos.0.fix + typos.0.keep > 0 {
             print("  오타 낸 단어\n    지금 엔진  \(typos.0.line)\n    새 점수    \(typos.1.line)")

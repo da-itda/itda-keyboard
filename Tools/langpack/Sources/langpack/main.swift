@@ -42,6 +42,7 @@ func isHeldOut(_ word: String) -> Bool {
 /// A tenth of both languages' words, apart from the held-out tenth: hidden from the pack
 /// training examples are made with.
 let hiddenFromRank = 20000
+let chatWeight = 1.0
 
 func isHidden(_ word: String) -> Bool {
     word.unicodeScalars.reduce(UInt32(13)) { ($0 &* 37) &+ $1.value } % 10 == 3
@@ -53,7 +54,15 @@ func build(raw: URL, out: URL, holdout: Bool, hide: Bool = false) throws {
     func common(_ rows: [(String, Double)]) -> Set<String> {
         Set(rows.sorted { $0.1 > $1.1 }.prefix(hiddenFromRank).map(\.0))
     }
-    let allKorean = try readCounts(raw.appendingPathComponent("ko/eojeol_train.tsv"))
+    // Chat words (굳, 걍, 노잼) from the training half of the chat sources, weighted so
+    // chat is about a quarter of the Korean: people type chat more than encyclopedias.
+    var merged: [String: Double] = [:]
+    for (word, count) in try readCounts(raw.appendingPathComponent("ko/eojeol_train.tsv")) { merged[word, default: 0] += count }
+    let chat = raw.appendingPathComponent("ko/chat_eojeol_train.tsv")
+    if FileManager.default.fileExists(atPath: chat.path) {
+        for (word, count) in try readCounts(chat) { merged[word, default: 0] += count * chatWeight }
+    }
+    let allKorean = merged.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
     let commonKorean = hide ? common(allKorean) : []
     let korean = allKorean
         .filter { !markupWords.contains($0.0) && $0.1 >= 2 && !(hide && isHidden($0.0) && !commonKorean.contains($0.0)) }
