@@ -14,6 +14,8 @@ enum LanguagePack {
                               koreanWords: Lexicon(parsing: try read("ko.words")),
                               englishWords: Lexicon(parsing: try read("en.words")))
         decider.dictionaryParticleLike = Set(try read("en.dict").split(separator: "\n").map(String.init))
+        // The learned score over the rules; without it the rules decide alone.
+        decider.wordScore = (try? read("score.tsv")).flatMap(WordScore.init(parsing:))
         return decider
     }
 

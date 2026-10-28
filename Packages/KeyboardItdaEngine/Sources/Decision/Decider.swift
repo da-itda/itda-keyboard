@@ -63,6 +63,8 @@ public struct Decider: Sendable {
         case mixed = "영어+한국어"
         case installed = "설치된 프로그램"
         case noVowel = "모음 없는 키"
+        /// The rules said one thing, the score with the word before another.
+        case score = "점수"
     }
 
     public struct Verdict: Sendable {
@@ -111,6 +113,9 @@ public struct Decider: Sendable {
     public var terminalCommands: Set<String> = ["cd", "ls", "mv", "ps", "df", "ll", "la", "ln",
                                                 "bc", "fg", "bg", "wc", "rg", "jq"]
     public var thresholds = Thresholds()
+    /// The learned score over the rules' signals and the word before (`score.tsv`); nil
+    /// leaves the rules alone.
+    public var wordScore: WordScore?
 
     /// How English words start, for telling from two keys that a word is no English.
     public var englishStarts: WordStarts
@@ -145,6 +150,53 @@ public struct Decider: Sendable {
         String(keys.map { $0.isUppercase && !"QWERTOP".contains($0) ? Character($0.lowercased()) : $0 })
     }
 
+    /// The rules' verdict, then the score over it where one is loaded: it may convert a word
+    /// the rules left (to after English in Korean mode) or leave one they converted. Never
+    /// over the safety rules (a learned word, an installed program, chat jamo), in a
+    /// terminal, or after a closing mark, none of which it learned from.
+    public func verdict(word: String, trailing: String, screen: InputMode,
+                        previousWasKorean: Bool? = nil, inTerminal: Bool = false,
+                        afterClosing: Bool = false) -> Verdict {
+        let rules = ruleVerdict(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
+                                inTerminal: inTerminal, afterClosing: afterClosing)
+        guard let wordScore, !inTerminal, !afterClosing,
+              ![.learned, .installed, .chat, .notALetterWord, .command].contains(rules.reason),
+              let signals = signals(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
+                                    ruleConverts: rules.plan != nil)
+        else { return rules }
+        let probability = wordScore.probability(signals)
+        let converts = rules.plan == nil ? probability >= wordScore.threshold : probability >= wordScore.keepBelow
+        guard converts != (rules.plan != nil) else { return rules }
+        if converts {
+            // Two keys typed in English mode stay the rules' call: short English (co, ep,
+            // rm) is too common to turn into 채, 데, 그 on the word before alone. One key
+            // (ㅎ, ㅋ) is never the score's either.
+            guard !(screen == .english && signals[13] == 1), signals[12] < 1 else { return rules }
+            // A capital off the double-jamo keys typed in English mode was Shift for English
+            // (el-Foqa), never Korean.
+            guard signals[9] == 0 else { return rules }
+            // Consonants alone in Korean mode (ㅊㅇ, ㄱㅅ) are chat shorthand; the examples
+            // hold no chat.
+            if screen == .korean, let keys = KeyStroke.keys(typed: word) {
+                let reading = TwoSetKorean.compose(keys)
+                guard !(reading.allSatisfy(ManualConversion.isLoneJamo) && !reading.contains(where: Self.isVowelJamo))
+                else { return rules }
+            }
+            // A common Korean word with a capital in it is Shift held by mistake (잇는 as
+            // dltSms), no English: the examples hold no stray Shift to learn that from.
+            guard !(rules.reason == .commonWord && signals[8] == 1) else { return rules }
+            // An English head the pack knows keeps its particle apart (36cmdp is 36cm에).
+            guard let plan = ManualConversion.plan(word: word, trailing: trailing, screen: screen,
+                                                   splitParticle: signals[16] == 1)
+            else { return rules }
+            return Verdict(plan: plan, reason: .score, margin: rules.margin)
+        }
+        // A part of the word converted (B가, PC로, DNA의) is the rules' to keep: the score
+        // only knows the word whole.
+        guard ![.particle, .mixed, .englishCapital, .token].contains(rules.reason) else { return rules }
+        return Verdict(plan: nil, reason: .score, margin: rules.margin)
+    }
+
     /// - Parameters:
     ///   - word: the key buffer as US-typed text; `trailing` is the boundary typed after it.
     ///   - screen: the input mode the word was typed in.
@@ -153,9 +205,9 @@ public struct Decider: Sendable {
     ///   - inTerminal: the word was typed in a terminal, where short commands are common.
     ///   - afterClosing: the word was typed straight after `)`, `]` or a quote, where a
     ///     particle is what follows in Korean (XIV)는).
-    public func verdict(word: String, trailing: String, screen: InputMode,
-                        previousWasKorean: Bool? = nil, inTerminal: Bool = false,
-                        afterClosing: Bool = false) -> Verdict {
+    public func ruleVerdict(word: String, trailing: String, screen: InputMode,
+                            previousWasKorean: Bool? = nil, inTerminal: Bool = false,
+                            afterClosing: Bool = false) -> Verdict {
         if learned[word.lowercased()] == nil, let plan = tokenPlan(word: word, trailing: trailing, screen: screen) {
             return Verdict(plan: plan, reason: .token, margin: 0)
         }

@@ -14,6 +14,10 @@ import KeyboardItdaEngine
 /// Korean sentences. Words held out for checking (`isHeldOut`) are drawn only with
 /// `--all-english`, for examples to check on rather than learn from.
 ///
+/// `--typos r` gives a word typo now and then (a key left out, doubled, swapped with the
+/// next, or its neighbour hit), as people make them: the answer is still the language
+/// meant, typo and all, so a broken Korean word typed in Korean mode is left as it is.
+///
 /// Built from a pack made with `build --holdout --hide`, a tenth of each language's words
 /// are missing from it (`isHidden`), and their rows say so: the engine practises words it
 /// does not know, as it meets them in use.
@@ -38,6 +42,7 @@ enum Generate {
         var baseline: String?
         var reason: String
         var margin: Double
+        var typo = false
     }
 
     /// The language of a piece of text by its letters: Hangul, Latin, or none.
@@ -73,8 +78,28 @@ enum Generate {
     }
 
     /// Types `sentence` and a closing space under `habit`; one row per word.
+    /// Keys next to each other on a US keyboard, for a neighbour hit by mistake.
+    static let keyRows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(Array.init)
+
+    /// The keys with one typo in them, the same for a word whatever the habit.
+    static func typo(_ keys: [Character], random: inout SplitMix) -> [Character] {
+        var keys = keys
+        let at = Int(random.unit() * Double(keys.count))
+        switch Int(random.unit() * 4) {
+        case 0 where keys.count >= 3: keys.remove(at: at)
+        case 1: keys.insert(keys[at], at: at)
+        case 2 where at + 1 < keys.count: keys.swapAt(at, at + 1)
+        default:
+            let lower = Character(keys[at].lowercased())
+            guard let row = keyRows.first(where: { $0.contains(lower) }), let column = row.firstIndex(of: lower) else { break }
+            let neighbours = [column - 1, column + 1].filter { row.indices.contains($0) }
+            keys[at] = row[neighbours[Int(random.unit() * Double(neighbours.count))]]
+        }
+        return keys
+    }
+
     static func rows(_ sentence: String, index: Int, category: String, habit: Simulation.Policy,
-                     decider: Decider) -> [Row] {
+                     decider: Decider, typoRate: Double = 0) -> [Row] {
         var mode: InputMode = habit == .allEnglish ? .english : .korean
         var wordStart = true
         var previousWasKorean: Bool?
@@ -85,6 +110,22 @@ enum Generate {
         func end(with boundary: Character) {
             defer { meant = ""; typed = [] }
             guard !typed.isEmpty else { return }
+            // A typo, in a word of letters of one language typed in one mode.
+            var typo = false
+            if typoRate > 0, typed.count >= 2, !typed.contains(where: { $0.mode != typed[0].mode }),
+               let meantKorean = language(of: meant),
+               meant.allSatisfy({ meantKorean ? (0xAC00...0xD7A3).contains($0.unicodeScalars.first!.value) : $0.isASCII && $0.isLetter }) {
+                var random = SplitMix(seed: UInt64(index) &* 1_000_003 &+ UInt64(rows.count) &* 7919 &+ 17)
+                if random.unit() < typoRate {
+                    let mode = typed[0].mode
+                    let keys = Self.typo(typed.map(\.key), random: &random)
+                    if let strokes = KeyStroke.keys(typed: String(keys)) {
+                        typed = keys.map { ($0, mode) }
+                        meant = meantKorean ? TwoSetKorean.compose(strokes) : String(keys)
+                        typo = true
+                    }
+                }
+            }
             let keys = String(typed.map(\.key))
             let screen = typed[0].mode
             let mixedModes = typed.contains { $0.mode != screen }
@@ -92,12 +133,12 @@ enum Generate {
             var row = Row(sentence: index, category: category, habit: habit, position: rows.count, keys: keys,
                           screen: screen, mixedModes: mixedModes, trailing: boundary, meant: meant, shown: shown,
                           previousWasKorean: previousWasKorean, hidden: isHiddenWord(meant, from: decider), baseline: nil,
-                          reason: "", margin: 0)
+                          reason: "", margin: 0, typo: typo)
             // The verdict is for a word typed in one mode; a source switch inside it is
             // the session's to follow.
             if !mixedModes {
                 let trailing = String(boundary)
-                let verdict = decider.verdict(word: keys, trailing: trailing, screen: screen,
+                let verdict = decider.ruleVerdict(word: keys, trailing: trailing, screen: screen,
                                               previousWasKorean: previousWasKorean)
                 let before = shown + trailing
                 let after = verdict.plan.map { String(before.dropLast(min($0.deleteCount, before.count))) + $0.insert } ?? before
@@ -186,19 +227,21 @@ enum Generate {
                 return (parts[0], parts[1])
             }
         let seed = UInt64(option("--seed") ?? "28") ?? 28
+        let typoRate = option("--typos").flatMap(Double.init) ?? 0
         if let english = option("--english").flatMap(Int.init), english > 0 {
             let raw = URL(fileURLWithPath: option("--raw") ?? "../../data/raw")
             scenarios += try englishLines(english, raw: raw, seed: seed, heldOutToo: arguments.contains("--all-english")).map { ("영어", $0) }
         }
 
-        var out = "sentence\tcategory\thabit\tposition\tkeys\tscreen\tmixed_modes\ttrailing\tmeant\tshown\tneeds_fix\tprevious\thidden\tbaseline\tbaseline_right\treason\tmargin\n"
+        var out = "sentence\tcategory\thabit\tposition\tkeys\tscreen\tmixed_modes\ttrailing\tmeant\tshown\tneeds_fix\tprevious\thidden\tbaseline\tbaseline_right\treason\tmargin\ttypo\n"
         // Per habit: words needing a fix and fixed, words right as typed and kept.
         var tally: [String: (fix: Int, fixed: Int, keep: Int, kept: Int)] = [:]
         var hiddenTally = (fix: 0, fixed: 0, keep: 0, kept: 0)
         var count = 0
         for (index, (category, sentence)) in scenarios.enumerated() {
             for habit in Simulation.Policy.allCases {
-                for row in rows(sentence, index: index, category: category, habit: habit, decider: decider) {
+                for row in rows(sentence, index: index, category: category, habit: habit, decider: decider,
+                                typoRate: typoRate) {
                     count += 1
                     let needsFix = row.shown != row.meant
                     let right = row.baseline.map { $0 == row.meant }
@@ -207,7 +250,7 @@ enum Generate {
                         String(row.sentence), row.category, row.habit.rawValue, String(row.position), row.keys,
                         row.screen == .korean ? "ko" : "en", row.mixedModes ? "1" : "0", row.trailing == " " ? "SP" : String(row.trailing),
                         row.meant, row.shown, needsFix ? "1" : "0", previous, row.hidden ? "1" : "0",
-                        row.baseline ?? "", right.map { $0 ? "1" : "0" } ?? "", row.reason, String(format: "%.3f", row.margin),
+                        row.baseline ?? "", right.map { $0 ? "1" : "0" } ?? "", row.reason, String(format: "%.3f", row.margin), row.typo ? "1" : "0",
                     ]
                     out += fields.map { $0.replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t") + "\n"
                     guard let right else { continue }

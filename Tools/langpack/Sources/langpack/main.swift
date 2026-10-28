@@ -103,6 +103,10 @@ func loadDecider(_ pack: URL) throws -> Decider {
     var decider = Decider(korean: KeyModel(parsing: try text("ko.ngram")), english: KeyModel(parsing: try text("en.ngram")),
                           koreanWords: Lexicon(parsing: try text("ko.words")), englishWords: Lexicon(parsing: try text("en.words")))
     if let dictionary = try? text("en.dict") { decider.dictionaryParticleLike = Set(dictionary.split(separator: "\n").map(String.init)) }
+    // WORD_SCORE=0 measures the rules alone.
+    if ProcessInfo.processInfo.environment["WORD_SCORE"] != "0", let score = try? text("score.tsv") {
+        decider.wordScore = WordScore(parsing: score)
+    }
     return decider
 }
 

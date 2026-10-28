@@ -18,8 +18,33 @@ struct DeciderTests {
         var decider = Decider(korean: KeyModel(parsing: ko), english: KeyModel(parsing: en),
                               koreanWords: Lexicon(parsing: koWords), englishWords: Lexicon(parsing: enWords))
         decider.dictionaryParticleLike = Set((read("en.dict") ?? "").split(separator: "\n").map(String.init))
+        decider.wordScore = read("score.tsv").flatMap(WordScore.init(parsing:))
         return decider
     }()
+
+    @Test func theScoreLoads() throws {
+        let decider = try #require(Self.decider)
+        let score = try #require(decider.wordScore)
+        #expect(score.weights.count == WordScore.signalNames.count)
+        #expect(score.keepBelow <= score.threshold)
+    }
+
+    /// The word before settles what the word alone cannot: `to` typed in Korean mode is
+    /// 새 to the rules, English after English words.
+    @Test func theWordBeforeDecides() throws {
+        let decider = try #require(Self.decider)
+        #expect(decider.verdict(word: "to", trailing: " ", screen: .korean, previousWasKorean: false).plan?.insert == "to ")
+        #expect(decider.verdict(word: "to", trailing: " ", screen: .korean, previousWasKorean: true).plan == nil)
+        #expect(decider.ruleVerdict(word: "to", trailing: " ", screen: .korean, previousWasKorean: false).plan == nil)
+    }
+
+    /// The score stays off what it never learned: short English typed in English mode
+    /// (ep, not 데), Shift held by mistake in a common Korean word (dltSms is 잇는).
+    @Test func theScoreLeavesWhatItDidNotLearn() throws {
+        let decider = try #require(Self.decider)
+        #expect(decider.verdict(word: "ep", trailing: " ", screen: .english, previousWasKorean: true).plan == nil)
+        #expect(decider.verdict(word: "dltSms", trailing: " ", screen: .korean, previousWasKorean: true).plan == nil)
+    }
 
     private func fixed(_ word: String, _ screen: InputMode, after previous: Bool? = true,
                        learned: [String: InputMode] = [:]) throws -> String? {
