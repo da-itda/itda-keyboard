@@ -238,7 +238,11 @@ final class AppModel: ObservableObject {
                                   at: ProcessInfo.processInfo.systemUptime)
         // The word is fixed before the key that ended it reaches the app.
         var outcome: KeyMonitor.KeyOutcome = effects.conversion == nil ? .goesOn : .holdsAfter
-        if holdsBoundary, let ending = key.endsWord, let held = effects.conversion?.before(boundary: ending) {
+        // Not a word typed in Korean mode that stays Korean: its boundary goes first and
+        // commits the syllable, so the fix needs no switch (Converter.koreanStaysKorean).
+        let staysKorean = Converter.koreanStaysKorean
+            && effects.conversion?.choices.allSatisfy({ $0.screen == .korean && $0.plan.target == .korean }) == true
+        if holdsBoundary, !staysKorean, let ending = key.endsWord, let held = effects.conversion?.before(boundary: ending) {
             effects.conversion = held
             outcome = .heldWithIt
         }

@@ -13,6 +13,13 @@ enum SwitchProbe {
     static let methods = ["tis", "tsm", "both", "tsm+tis", "shortcut"]
 
     static func run() {
+        if CommandLine.arguments.contains("--stress") {
+            Task { @MainActor in
+                await stress()
+                exit(0)
+            }
+            RunLoop.main.run()
+        }
         if CommandLine.arguments.contains("--after-tsm") {
             Task { @MainActor in
                 await hotkeyAfterSwitch()
@@ -91,6 +98,50 @@ enum SwitchProbe {
                 actual = afterHotkey
             }
             print("전환 \(tsmOK)/\(trials)\t그 뒤 ⌃Space로 돌아감 \(hotkeyOK)/\(trials)\t\(marks.joined(separator: " "))")
+        } catch {
+            print("중단: \(error)")
+        }
+        sources.restoreStartup()
+    }
+
+    /// `--probe-switch --stress [n] [method]`: what switching costs macOS's own input source
+    /// label (CursorUIViewService, which draws it by the caret on every switch): its CPU and
+    /// memory before, right after n switches 50 ms apart, and 10 s later. No keys are typed.
+    @MainActor
+    private static func stress() async {
+        let arguments = CommandLine.arguments
+        let count = arguments.firstIndex(of: "--stress").flatMap { Int(arguments[min($0 + 1, arguments.count - 1)]) } ?? 500
+        let method = arguments.last.flatMap { methods.contains($0) ? $0 : nil } ?? "tsm"
+        func service() -> String {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/ps")
+            task.arguments = ["-axo", "pid=,pcpu=,rss=,comm="]
+            let pipe = Pipe()
+            task.standardOutput = pipe
+            try? task.run()
+            task.waitUntilExit()
+            let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            guard let line = text.split(separator: "\n").first(where: { $0.hasSuffix("CursorUIViewService") }) else { return "없음" }
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            return "pid \(parts[0]) CPU \(parts[1])% \((Int(parts[2]) ?? 0) / 1024)MB"
+        }
+        let sources = InputSources()
+        print("방식 \(method), \(count)번")
+        print("전\t\(service())")
+        do {
+            var mode: InputMode = sources.currentMode ?? .english
+            for index in 0..<count {
+                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" else {
+                    throw Probe.Stop(reason: "TextEdit이 앞에 있지 않아 멈춤 (\(index)번째)")
+                }
+                mode = mode == .korean ? .english : .korean
+                select(mode, method: method, believed: mode == .korean ? .english : .korean)
+                try await pause(50)
+                if index == count / 2 { print("중간\t\(service())") }
+            }
+            print("직후\t\(service())")
+            try await pause(10_000)
+            print("10초 뒤\t\(service())")
         } catch {
             print("중단: \(error)")
         }

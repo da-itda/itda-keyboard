@@ -38,6 +38,13 @@ final class Converter {
         case whileTyping = "치는 중"
     }
 
+    /// A word typed in Korean mode that stays Korean (몌ㅑ를 → API를) is fixed without
+    /// switching at all: the boundary is let through to commit the syllable, and text events
+    /// type English in Korean mode too. Each switch makes macOS draw its input source label
+    /// by the caret, so two switches there and back were two for nothing.
+    /// `defaults write com.keyboarditda.mac koreanStaysKorean -bool false` switches as before.
+    static let koreanStaysKorean = UserDefaults.standard.object(forKey: "koreanStaysKorean") as? Bool ?? true
+
     private let inputSources: InputSources
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "replace")
     var checkScreen = true
@@ -125,11 +132,13 @@ final class Converter {
 
         func carryOut(_ chosen: (InputMode, ReplacementPlan), check: ScreenText.Check) {
             let (screen, plan) = chosen
+            let staysKorean = Self.koreanStaysKorean && kind == .automatic && screen == .korean && plan.target == .korean
             let replace = { [self] (commitWaited: Double) in
                 EventPoster.backspaces(plan.deleteCount)
                 EventPoster.text(plan.insert)
-                // The app is in English now, whichever mode the word was typed in.
-                if plan.target == .korean { switchSource(to: .korean, from: .english) }
+                // The app is in English now, whichever mode the word was typed in, unless it
+                // stayed Korean throughout.
+                if plan.target == .korean, !staysKorean { switchSource(to: .korean, from: .english) }
                 confirmSource(plan.target)
                 let replaceMs = (ProcessInfo.processInfo.systemUptime - triggeredAt) * 1000
                 // Keys held meanwhile go out once the app has taken the switch: sent at once,
@@ -145,10 +154,13 @@ final class Converter {
                     replaced()
                 }
 
-                // Read back what landed, for the log only; the person sees it anyway.
+                // Read back what landed, for the development log only; the person sees it
+                // anyway, and it is one more question to the app.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     let landed: ScreenText.Check
-                    if untrusted {
+                    if !DevTypingLog.isOn {
+                        landed = .skipped
+                    } else if untrusted {
                         landed = .untrusted
                     } else if let after = ScreenText.textBeforeCaret(length: plan.insert.utf16.count) {
                         landed = Self.shows(after, plan.insert, typedIn: .english) ? .matched : .mismatched
@@ -159,7 +171,11 @@ final class Converter {
                            replaceMs: replaceMs, landed: landed)
                 }
             }
-            if screen == .korean {
+            if staysKorean {
+                // The boundary that ended the word commits the last syllable on its way.
+                let wait = commitWaitMs
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
+            } else if screen == .korean {
                 switchSource(to: .english, from: .korean)
                 let wait = commitWaitMs
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
