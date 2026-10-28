@@ -379,15 +379,21 @@ final class AppModel: ObservableObject {
     /// The kind of field with the keyboard and how English leans there. Read after the
     /// event that may have moved focus, off the tap's own turn.
     private func refreshField() {
-        DispatchQueue.main.async { [self] in
-            let kind = ScreenText.focusedFieldKind()
-            let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
-            guard slot != fieldSlot || kind != fieldKind else { return }
-            fieldKind = kind
-            fieldSlot = slot
-            session.englishBias = adaptation.englishBias(slot: slot, kind: kind)
-            DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
+        // At once, then again once the app has taken the key: ⌘L reaches the tap before
+        // Chrome moves its focus to the address bar, and read at once the page still had it.
+        for delay in [0, 0.12] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in readField() }
         }
+    }
+
+    private func readField() {
+        let kind = ScreenText.focusedFieldKind()
+        let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
+        guard slot != fieldSlot || kind != fieldKind else { return }
+        fieldKind = kind
+        fieldSlot = slot
+        session.englishBias = adaptation.englishBias(slot: slot, kind: kind)
+        DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
     }
 
     private func refreshExcluded() {
