@@ -251,6 +251,12 @@ public struct Decider: Sendable {
             return verdict(false, .chat)
         }
 
+        // ㅋㅋㅋ typed in English mode (zzz): chat after Korean. First in a line it waits
+        // for the word after it (TypingSession), since zzz and gg are English chat too.
+        if screen == .english, Self.isChatRun(String(piece)) {
+            return verdict(previousWasKorean == true, .chat)
+        }
+
         if keys.count < thresholds.minimumKeys {
             if inTerminal, screen == .korean, broken, terminalCommands.contains(englishForm) {
                 return verdict(true, .command)
@@ -542,6 +548,7 @@ public struct Decider: Sendable {
               englishWords.count(form) < thresholds.commonEnglish,
               let keys = KeyStroke.keys(typed: word)
         else { return false }
+        if Self.isChatRun(word) { return true }
         let reading = TwoSetKorean.compose(keys)
         guard !reading.contains(where: ManualConversion.isLoneJamo) else { return false }
         let count = koreanCount(reading)
@@ -597,6 +604,14 @@ public struct Decider: Sendable {
 
     static func isConsonantKey(_ key: Character) -> Bool {
         !"yuiophjklbnm".contains(Character(key.lowercased()))
+    }
+
+    /// One chat jamo key over and over in lower case, as typed in English mode: zz (ㅋㅋ),
+    /// ggg (ㅎㅎㅎ), bbb (ㅠㅠㅠ), nnn (ㅜㅜㅜ). Twice only for ㅋ: gg and bb are English
+    /// often enough (good game, BB gun).
+    static func isChatRun(_ typed: String) -> Bool {
+        guard let first = typed.first, "zgbn".contains(first), typed.count >= (first == "z" ? 2 : 3) else { return false }
+        return typed.allSatisfy { $0 == first }
     }
 
     static func isVowelJamo(_ character: Character) -> Bool {

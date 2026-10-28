@@ -463,7 +463,7 @@ public struct TypingSession: Sendable {
                             line: line.text)
         previousWasKorean = (plan?.target ?? screen) == .korean
         guard let plan else {
-            if screen == .english, [.tooShort, .unclear].contains(verdict.reason) {
+            if screen == .english, [.tooShort, .unclear, .chat].contains(verdict.reason) {
                 leftAlone = (word, trailing, typedCount)
             }
             if let started = switchedFrom {

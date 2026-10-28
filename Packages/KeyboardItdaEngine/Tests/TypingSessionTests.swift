@@ -75,6 +75,17 @@ struct TypingSessionTests {
         #expect(old?.counts["a|text"] == [2, 1])
     }
 
+    /// ㅋㅋㅋ typed in English mode first in a line waits for the word after it: Korean
+    /// after it takes it along; English after it (zz as sleep) leaves it.
+    @Test func chatJamoTypedInEnglishGoesWithTheKoreanAfter() throws {
+        var session = try session()
+        var time = 0.0
+        let conversions = type("zzz rmfjrpdy ", &session, mode: .english, terminal: false, at: &time)
+        #expect(conversions.last?.choices.first?.plan.insert == "ㅋㅋㅋ 그러게요 ")
+        var english = try self.session()
+        #expect(type("zzz good ", &english, mode: .english, terminal: false, at: &time).isEmpty)
+    }
+
     @Test func theWordIsFixedBeforeTheKeyThatEndedIt() throws {
         var session = try session()
         var time = 0.0
