@@ -123,6 +123,7 @@ enum Simulation {
         var session = TypingSession(decider: decider)
         session.switchWhileTyping = ProcessInfo.processInfo.environment["SWITCH_WHILE_TYPING"] != "0"
         session.earlySwitch = ProcessInfo.processInfo.environment["EARLY_SWITCH"] != "0"
+        let holdBoundary = ProcessInfo.processInfo.environment["HOLD_BOUNDARY"] != "0"
         var field = Field(mode: policy == .allEnglish ? .english : .korean)
         var now = 0.0
         var conversions = 0
@@ -154,6 +155,18 @@ enum Simulation {
 
         func press(_ key: TypingSession.Key, _ character: Character?) {
             now += 0.12
+            if let boundary = key.endsWord, holdBoundary {
+                // The app holds the key that ended the word while the word is replaced.
+                var effects = session.key(key, screen: field.mode, inTerminal: terminal, at: now)
+                if let held = effects.conversion?.before(boundary: boundary) {
+                    effects.conversion = held
+                    perform(effects)
+                    field.type(boundary)
+                    return
+                }
+                field.type(boundary)
+                return perform(effects)
+            }
             if let character { field.type(character) }
             switch key {
             case .left: field.left()

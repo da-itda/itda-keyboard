@@ -75,7 +75,6 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(switchWhileTyping, forKey: "switchWhileTyping")
             session.switchWhileTyping = switchWhileTyping
-        session.earlySwitch = earlySwitch
         }
     }
     /// A word is switched from its first 2–4 keys when the two languages' odds say so.
@@ -85,6 +84,9 @@ final class AppModel: ObservableObject {
             session.earlySwitch = earlySwitch
         }
     }
+    /// The key that ended a word waits until the word is fixed (`defaults write
+    /// com.keyboarditda.mac holdBoundary -bool false` sends it first, as before).
+    private let holdsBoundary = UserDefaults.standard.object(forKey: "holdBoundary") as? Bool ?? true
     /// The person's fixes per app and kind of field, leaning the first-keys decision there.
     private var adaptation: Adaptation = UserDefaults.standard.data(forKey: "fieldAdaptation")
         .flatMap { try? JSONDecoder().decode(Adaptation.self, from: $0) } ?? Adaptation()
@@ -95,7 +97,6 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(showsCheck, forKey: "showsCheck")
             session.checkEnabled = showsCheck
-        session.switchWhileTyping = switchWhileTyping
         }
     }
     @Published var previewVertical = PreviewPlacement.current.vertical {
@@ -147,8 +148,10 @@ final class AppModel: ObservableObject {
         session.previewEnabled = showsPreview
         session.previewAlways = previewAlways
         session.checkEnabled = showsCheck
+        session.switchWhileTyping = switchWhileTyping
+        session.earlySwitch = earlySwitch
         monitor.onConvert = { [weak self] triggeredAt in self?.switchPressed(at: triggeredAt) }
-        monitor.onKey = { [weak self] key in self?.keyPressed(key) ?? false }
+        monitor.onKey = { [weak self] key in self?.keyPressed(key) ?? .goesOn }
         monitor.onShortcut = { [weak self] switchesSource in
             guard let self else { return }
             // ⌘L, ⌘T and the like move the keyboard to another field.
@@ -227,11 +230,17 @@ final class AppModel: ObservableObject {
 
     // MARK: Keys
 
-    /// From the tap, for every key. True holds the keys after it: a replacement starts.
-    private func keyPressed(_ key: TypingSession.Key) -> Bool {
+    /// From the tap, for every key: whether it and the keys after it wait for a replacement.
+    private func keyPressed(_ key: TypingSession.Key) -> KeyMonitor.KeyOutcome {
         let terminal = ScreenText.frontmostIsTerminal
-        let effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
+        var effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
+        // The word is fixed before the key that ended it reaches the app.
+        var outcome: KeyMonitor.KeyOutcome = effects.conversion == nil ? .goesOn : .holdsAfter
+        if holdsBoundary, let ending = key.endsWord, let held = effects.conversion?.before(boundary: ending) {
+            effects.conversion = held
+            outcome = .heldWithIt
+        }
         switch key {
         case .backspace: DevTypingLog.write("편집", ["key": "⌫", "word": session.buffer.current])
         case .left: DevTypingLog.write("편집", ["key": "←"])
@@ -248,7 +257,7 @@ final class AppModel: ObservableObject {
         } else {
             labelAfterKey()
         }
-        return effects.conversion != nil
+        return outcome
     }
 
     /// After the key has gone on to the app: what the word being typed will become.

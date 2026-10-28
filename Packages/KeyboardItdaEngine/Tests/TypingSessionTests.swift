@@ -41,6 +41,19 @@ struct TypingSessionTests {
         #expect(learned.isEmpty)
     }
 
+    @Test func theWordIsFixedBeforeTheKeyThatEndedIt() throws {
+        var session = try session()
+        var time = 0.0
+        // 그동안 typed in English mode: fixed with the space held back, then the space.
+        let conversion = try #require(type("rmehddks ", &session, mode: .english, at: &time).first)
+        let held = try #require(conversion.before(boundary: " "))
+        #expect(held.id == conversion.id)
+        #expect(held.choices.map(\.plan) == [ReplacementPlan(deleteCount: 8, expectedOnScreen: "rmehddks",
+                                                              insert: "그동안", target: .korean)])
+        // Not a key the plan ends with.
+        #expect(conversion.before(boundary: ",") == nil)
+    }
+
     /// Presses the switch and reports the outcome as the app would.
     private func pressSwitch(_ session: inout TypingSession, at time: Double) -> TypingSession.Effects {
         let effects = session.switchPressed(at: time, inTerminal: true) { nil }

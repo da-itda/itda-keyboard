@@ -15,10 +15,19 @@ final class KeyMonitor {
     /// Marks the events the app posts itself, so the tap does not read them back.
     nonisolated static let injectedMarker: Int64 = 0x4B49_5444
 
+    /// What becomes of a key and the keys after it.
+    enum KeyOutcome {
+        case goesOn
+        /// The word is about to be replaced: the keys after this one wait for
+        /// `releaseHeld()`.
+        case holdsAfter
+        /// The same, and this key too, the one that ended the word: it reaches the app
+        /// after the replacement, so the app's autocorrect never sees the wrong word.
+        case heldWithIt
+    }
+
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
-    /// A key for the session. Return true to hold the keys that follow until
-    /// `releaseHeld()`: the word just ended is about to be replaced.
-    var onKey: ((TypingSession.Key) -> Bool)?
+    var onKey: ((TypingSession.Key) -> KeyOutcome)?
     /// A shortcut went through (⌘, ⌃ or ⌥ with a key), or keys are not being followed
     /// (paused, a password field). `switchesSource`: it was ⌃Space.
     var onShortcut: ((_ switchesSource: Bool) -> Void)?
@@ -35,6 +44,8 @@ final class KeyMonitor {
     private var holdingSince: TimeInterval?
     /// Marks the held keys sent on, so the tap knows them when they come back.
     private nonisolated static let releasedMarker: Int64 = 0x4B49_5445
+    /// A held key that ended a word, sent on: the session has had it already.
+    private nonisolated static let releasedBoundaryMarker: Int64 = 0x4B49_5446
     /// Held keys sent on but not back through the tap yet. They go in at the start of the
     /// event stream, behind keys typed meanwhile that were already waiting at the tap while
     /// the replacement kept the main thread; those wait for them (gksrmf came out 한ㄱ르).
@@ -78,8 +89,10 @@ final class KeyMonitor {
         guard !events.isEmpty else { return }
         outstanding += events.count
         releasedAt = ProcessInfo.processInfo.systemUptime
-        for event in events {
+        for event in events where event.getIntegerValueField(.eventSourceUserData) != Self.releasedBoundaryMarker {
             event.setIntegerValueField(.eventSourceUserData, value: Self.releasedMarker)
+        }
+        for event in events {
             event.post(tap: .cghidEventTap)
         }
     }
@@ -88,7 +101,7 @@ final class KeyMonitor {
     /// on their way back; false when it goes on.
     private func hold(_ event: CGEvent) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        if event.getIntegerValueField(.eventSourceUserData) == Self.releasedMarker {
+        if [Self.releasedMarker, Self.releasedBoundaryMarker].contains(event.getIntegerValueField(.eventSourceUserData)) {
             outstanding = max(0, outstanding - 1)
             // Back in its turn: on it goes, and the keys that overtook it follow once the
             // last is back. A replacement started meanwhile holds it again.
@@ -144,6 +157,7 @@ final class KeyMonitor {
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.injectedMarker { return pass }
         if hold(event) { return nil }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.releasedBoundaryMarker { return pass }
 
         let flags = event.flags
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
@@ -161,11 +175,20 @@ final class KeyMonitor {
             onShortcut?(keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand))
             return pass
         }
-        if onKey?(USKeyboard.key(keyCode: keyCode, shift: flags.contains(.maskShift))) == true {
-            // The boundary itself goes through; whatever is typed after it waits.
+        switch onKey?(USKeyboard.key(keyCode: keyCode, shift: flags.contains(.maskShift))) ?? .goesOn {
+        case .goesOn:
+            return pass
+        case .holdsAfter:
             holdingSince = ProcessInfo.processInfo.systemUptime
+            return pass
+        case .heldWithIt:
+            holdingSince = ProcessInfo.processInfo.systemUptime
+            // First of the held keys: keys that overtook a released one wait behind it.
+            guard let copy = event.copy() else { return pass }
+            copy.setIntegerValueField(.eventSourceUserData, value: Self.releasedBoundaryMarker)
+            held.insert(copy, at: 0)
+            return nil
         }
-        return pass
     }
 
     /// Right ⌘ pressed and released on its own, within half a second, is the manual

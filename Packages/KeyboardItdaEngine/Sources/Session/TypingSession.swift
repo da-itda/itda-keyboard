@@ -53,6 +53,24 @@ public struct TypingSession: Sendable {
         /// syllable, so the input method composes it and the next keys can join it (아 typed
         /// as text would never become 안).
         public var composeKeys = ""
+
+        /// The same conversion made before `boundary`, the key that ended the word, reaches
+        /// the app: the app holds that key and sends it after, so the app's own autocorrect
+        /// never sees the wrong word (TextEdit made Swiftly of tqlvmxmfl before it was
+        /// fixed). Nil when a plan does not end with it.
+        public func before(boundary: Character) -> Conversion? {
+            guard kind == .automatic else { return nil }
+            var held: [Choice] = []
+            for choice in choices {
+                let plan = choice.plan
+                guard plan.deleteCount > 0, plan.expectedOnScreen.last == boundary, plan.insert.last == boundary
+                else { return nil }
+                held.append(Choice(screen: choice.screen, plan: ReplacementPlan(
+                    deleteCount: plan.deleteCount - 1, expectedOnScreen: String(plan.expectedOnScreen.dropLast()),
+                    insert: String(plan.insert.dropLast()), target: plan.target)))
+            }
+            return Conversion(id: id, kind: kind, choices: held, knownScreen: knownScreen, composeKeys: composeKeys)
+        }
     }
 
     /// The small label by the caret.
@@ -916,5 +934,15 @@ public struct TypingSession: Sendable {
             return (String(text.reversed().prefix(while: isLetter).reversed()), .english, trailing)
         }
         return nil
+    }
+}
+
+extension TypingSession.Key {
+    /// The character of a key that ends the word before it: a boundary or an opener.
+    public var endsWord: Character? {
+        switch self {
+        case .boundary(let character), .opener(let character): character
+        default: nil
+        }
     }
 }
