@@ -85,7 +85,21 @@ enum Probe {
              expectedSource: .english, thenType: "", expectedAfter: "rkskek ", terminalOnly: true),
         Case(name: "되돌린 단어는 학습됨", startIn: .english, typed: "rkskek ", expected: "rkskek ",
              expectedSource: .english, thenType: "rkskek ", expectedAfter: "rkskek rkskek ", pressSwitch: false,
-             terminalOnly: true)
+             terminalOnly: true),
+        // Switched while typed: no space yet, the word and the source are already right, and
+        // the last syllable is still composing (the next key joins it).
+        Case(name: "치는 중 영→한", startIn: .english, typed: "dkssudgktpdy", expected: "안녕하세요",
+             expectedSource: .korean, thenType: " gk", expectedAfter: "안녕하세요 하", pressSwitch: false),
+        Case(name: "치는 중 영→한 받침 이어짐", startIn: .english, typed: "rkatkgkqslek", expected: "감사합니다",
+             expectedSource: .korean, thenType: "", expectedAfter: "감사합니다", pressSwitch: false),
+        Case(name: "치는 중 한→영", startIn: .korean, typed: "function", expected: "function",
+             expectedSource: .english, thenType: " x", expectedAfter: "function x", pressSwitch: false),
+        Case(name: "치는 중 한→영 이름+조사", startIn: .korean, typed: "pythondms ", expected: "python은 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "python은 하", pressSwitch: false),
+        Case(name: "치는 중 바꾼 뒤 스위치 = 되돌리기", startIn: .english, typed: "dkssudgk", expected: "dkssudgk",
+             expectedSource: .english, thenType: "", expectedAfter: "dkssudgk"),
+        Case(name: "바르게 친 한국어는 그대로", startIn: .korean, typed: "rkatkgkqslek ", expected: "감사합니다 ",
+             expectedSource: .korean, thenType: "gk", expectedAfter: "감사합니다 하", pressSwitch: false)
     ]
 
     struct Stop: Error { let reason: String }
@@ -316,7 +330,10 @@ enum Probe {
             let automatic = CommandLine.arguments.contains("--auto")
             let chosen = automatic ? automaticCases : cases
             // Through the app, a word ended by a space is the automatic list's business.
-            for testCase in chosen where !((inTerminal || viaApp) && testCase.buffer != nil)
+            // `--only <text>`: just the cases whose name has it, to repeat one.
+            let only = CommandLine.arguments.firstIndex(of: "--only").map { CommandLine.arguments[$0 + 1] }
+            for testCase in chosen where only.map(testCase.name.contains) ?? true
+                && !((inTerminal || viaApp) && testCase.buffer != nil)
                 && !(viaApp && !automatic && testCase.typed.hasSuffix(" ")) && !(testCase.terminalOnly && !inTerminal) {
                 let line = try await run(testCase, sources: sources, converter: converter)
                 if !line.passed { failures += 1 }
@@ -508,7 +525,7 @@ enum Probe {
             }
             guard let key = USKeyboard.key(for: character) else { throw Stop(reason: "모르는 글자 \(character)") }
             try press(key.keyCode, flags: key.shift ? .maskShift : [])
-            try await pause(15)
+            try await pause(keyPause)
         }
     }
 
@@ -523,6 +540,10 @@ enum Probe {
             event?.post(tap: .cghidEventTap)
         }
     }
+
+    /// `--key-ms n`: the gap between keys, 15 ms unless given (a person types 80–200).
+    private static let keyPause: UInt64 = CommandLine.arguments.firstIndex(of: "--key-ms")
+        .flatMap { UInt64(CommandLine.arguments[$0 + 1]) } ?? 15
 
     private static func pause(_ milliseconds: UInt64) async throws {
         try await Task.sleep(nanoseconds: milliseconds * 1_000_000)

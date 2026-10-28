@@ -109,7 +109,13 @@ final class Converter {
                 return finish(.screenMismatch, check: .mismatched)
             }
             if knownScreen, plans.count == 1 {
-                return carryOut(plans[0], check: !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported)
+                let check: ScreenText.Check = !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported
+                // The letter that asked for it is still on its way, and nothing on screen says
+                // when it has landed: switched first, it came out in the other mode (ㅔㅛㅅh,
+                // then three Backspaces left ㅔ). A space lands the same in either mode.
+                guard kind == .whileTyping, attempt == 0 else { return carryOut(plans[0], check: check) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { carryOut(plans[0], check: check) }
+                return
             }
             // No Accessibility answer: TIS, which stays right as long as only TSM switches.
             guard let mode = inputSources.currentMode else { return finish(.unsupportedSource) }

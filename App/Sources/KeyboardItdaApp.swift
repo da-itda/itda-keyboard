@@ -11,6 +11,7 @@ enum Entry {
         if CommandLine.arguments.contains("--probe") { return Probe.run() }
         if CommandLine.arguments.contains("--probe-switch") { return SwitchProbe.run() }
         if CommandLine.arguments.contains("--probe-inject") { return InjectProbe.run() }
+        if CommandLine.arguments.contains("--probe-commit") { return CommitProbe.run() }
         if CommandLine.arguments.contains("--probe-programs") {
             var decider = try! LanguagePack.load()
             let names = ProgramNames.scan()

@@ -228,6 +228,8 @@ public struct TypingSession: Sendable {
         line.reset()
         previousWasKorean = nil
         editing = nil
+        // ⌘A then ⌫ is no going back over the last conversion.
+        lastAutomatic = nil
         lastSwitch = nil
         leftAlone = nil
         goesOnFromSwitch = false
@@ -382,15 +384,37 @@ public struct TypingSession: Sendable {
             if screen == .english, [.tooShort, .unclear].contains(verdict.reason) {
                 leftAlone = (word, trailing, typedCount)
             }
+            if let started = switchedFrom {
+                recordSwitchWhileTyped(word, trailing, from: started, shown: shown + trailing, target: screen, at: now)
+            }
             return effects
         }
         let conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
         // Recorded now, not when it is done: a Backspace may come first.
         lastAutomatic = Automatic(id: conversion.id, word: word, trailing: trailing, screen: screen, plan: plan,
                                   typedCount: typedCount, at: now)
+        if let started = switchedFrom, plan.deleteCount <= shown.count + trailing.count {
+            let fixed = String((shown + trailing).dropLast(plan.deleteCount)) + plan.insert
+            recordSwitchWhileTyped(word, trailing, from: started, shown: fixed, target: plan.target, at: now,
+                                   id: conversion.id)
+        }
         backspacesSinceAutomatic = 0
         effects.conversion = conversion
         return effects
+    }
+
+    /// A word switched while typed, now ended, counts as converted automatically from the
+    /// mode it was started in: the switch straight after takes it all back, and Backspace
+    /// over it then the same keys again keep them (dkssudgktpdy typed again stays).
+    private mutating func recordSwitchWhileTyped(_ word: String, _ trailing: String, from started: InputMode,
+                                                 shown: String, target: InputMode, at now: Double, id: Int? = nil) {
+        let before = Self.reading(word, started) + trailing
+        let conversionID = id ?? { nextID += 1; return nextID }()
+        lastAutomatic = Automatic(id: conversionID, word: word, trailing: trailing, screen: started,
+                                  plan: ReplacementPlan(deleteCount: before.count, expectedOnScreen: before,
+                                                        insert: shown, target: target),
+                                  typedCount: typedCount, at: now)
+        backspacesSinceAutomatic = 0
     }
 
     // MARK: The switch

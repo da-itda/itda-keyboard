@@ -358,4 +358,40 @@ struct TypingSessionTests {
             #expect(typed.conversions.first?.kind == .whileTyping, "\(keys)")
         }
     }
+
+    @Test func aSwitchWhileTypedUndoesWholeRightAfterTheSpace() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("dkssudgktpdy ", &session, from: .english, at: &time)
+        #expect(typed.shown == "안녕하세요 ")
+        // As after an automatic conversion: the switch puts back the keys as typed.
+        let flip = session.switchPressed(at: time + 0.3, inTerminal: false) { nil }
+        let undo = try #require(flip.conversion)
+        #expect(undo.kind == .undo)
+        #expect(undo.choices.first?.plan.insert == "dkssudgktpdy ")
+        #expect(undo.choices.first?.plan.target == .english)
+    }
+
+    @Test func aSwitchWhileTypedErasedAndTypedAgainIsKept() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        _ = typeFollowing("dkssudgktpdy ", &session, from: .english, at: &time)
+        for _ in 0..<6 {
+            time += 0.1
+            _ = session.key(.backspace, screen: .korean, inTerminal: false, at: time)
+        }
+        let again = typeFollowing("dkssudgktpdy ", &session, from: .english, at: &time)
+        #expect(again.conversions.isEmpty)
+        #expect(again.shown == "dkssudgktpdy ")
+        #expect(session.learned["dkssudgktpdy"] == .english)
+    }
+
+    @Test func wordsKeptInThisLanguageAreNotSwitchedWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        session.learned["rkskek"] = .english
+        let typed = typeFollowing("rkskek ", &session, from: .english, at: &time)
+        #expect(typed.conversions.isEmpty)
+        #expect(typed.shown == "rkskek ")
+    }
 }

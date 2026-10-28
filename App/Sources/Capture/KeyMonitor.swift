@@ -33,6 +33,13 @@ final class KeyMonitor {
     private var tap: CFMachPort?
     private var held: [CGEvent] = []
     private var holdingSince: TimeInterval?
+    /// Marks the held keys sent on, so the tap knows them when they come back.
+    private nonisolated static let releasedMarker: Int64 = 0x4B49_5445
+    /// Held keys sent on but not back through the tap yet. They go in at the start of the
+    /// event stream, behind keys typed meanwhile that were already waiting at the tap while
+    /// the replacement kept the main thread; those wait for them (gksrmf came out 한ㄱ르).
+    private var outstanding = 0
+    private var releasedAt: TimeInterval?
     /// Held keys are let go after this long whatever happens (spec 6.2: 200 ms limit).
     private let holdLimit: TimeInterval = 0.3
     private var rightCommandDownAt: TimeInterval?
@@ -68,16 +75,38 @@ final class KeyMonitor {
         holdingSince = nil
         let events = held
         held.removeAll()
-        for event in events { event.post(tap: .cghidEventTap) }
+        guard !events.isEmpty else { return }
+        outstanding += events.count
+        releasedAt = ProcessInfo.processInfo.systemUptime
+        for event in events {
+            event.setIntegerValueField(.eventSourceUserData, value: Self.releasedMarker)
+            event.post(tap: .cghidEventTap)
+        }
     }
 
-    /// Holds the event while a replacement runs; false when not holding.
+    /// Holds the event while a replacement runs, or while held keys it overtook are still
+    /// on their way back; false when it goes on.
     private func hold(_ event: CGEvent) -> Bool {
-        guard let since = holdingSince else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if event.getIntegerValueField(.eventSourceUserData) == Self.releasedMarker {
+            outstanding = max(0, outstanding - 1)
+            // Back in its turn: on it goes, and the keys that overtook it follow once the
+            // last is back. A replacement started meanwhile holds it again.
+            if holdingSince == nil {
+                if outstanding == 0 { releaseHeld() }
+                return false
+            }
+        } else if holdingSince == nil, outstanding > 0, let at = releasedAt, now - at > holdLimit {
+            log.notice("held keys did not come back in time")
+            outstanding = 0
+        }
+        guard holdingSince != nil || outstanding > 0 || !held.isEmpty else { return false }
         if let copy = event.copy() { held.append(copy) }
-        if ProcessInfo.processInfo.systemUptime - since > holdLimit {
+        if let since = holdingSince, now - since > holdLimit {
             // This key goes out behind the ones held before it, never ahead of them.
             log.notice("held keys released after the time limit")
+            releaseHeld()
+        } else if holdingSince == nil, outstanding == 0 {
             releaseHeld()
         }
         return true

@@ -50,6 +50,12 @@ struct DeciderTests {
         #expect(try fixed(typed, .korean, after: true) == nil)
     }
 
+    @Test(arguments: [("Can", "Can "), ("Please", "Please "), ("The", "The ")])
+    func capitalisedEnglishTypedInKoreanModeIsOneWord(typed: String, expected: String) throws {
+        // A sentence's first word, not an abbreviation and the rest (C무).
+        #expect(try fixed(typed, .korean, after: nil) == expected)
+    }
+
     @Test func particleAfterAnEnglishWord() throws {
         // Only the particle is retyped: delete `fmf `, type `를 `.
         #expect(try fixed("Pythonfmf", .english) == "를 ")

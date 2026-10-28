@@ -355,6 +355,11 @@ public struct Decider: Sendable {
         // And they start a word of the other language: a slip (ㅏㄴ드 for 만드, thsi for
         // this) starts none.
         let form = String(piece).lowercased()
+        // Nor the start of a word kept in this language: one learned (rkskek kept as typed),
+        // or a program's name in English mode.
+        guard !learned.contains(where: { $0.value == screen && $0.key.hasPrefix(form) }),
+              screen == .korean || !fixedEnglish.contains(where: { $0.hasPrefix(form) })
+        else { return false }
         switch screen {
         case .korean:
             guard !koreanStarts.anyWord(startingWith: Self.koreanKeys(piece)),
@@ -507,6 +512,13 @@ public struct Decider: Sendable {
     /// one plain part (the piece rules judge those), or when a part is unclear.
     private func tokenPlan(word: String, trailing: String, screen: InputMode) -> ReplacementPlan? {
         guard word.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
+        // A capitalised English word is one English word, a name or a sentence's first: not
+        // an abbreviation and the rest (Can typed in Korean mode was C무). Shift on QWERTOP
+        // types a Korean double consonant (To is 쌔), so those are left to the rules below.
+        if screen == .korean, word.count >= 2, let first = word.first, first.isUppercase, !"QWERTOP".contains(first),
+           word.dropFirst().allSatisfy(\.isLowercase), englishWords.count(word.lowercased()) >= thresholds.commonEnglish {
+            return ManualConversion.plan(word: word, trailing: trailing, screen: .korean)
+        }
         // Letter runs and what lies between them, in order.
         var parts: [(text: String, letters: Bool)] = []
         for character in word {
