@@ -20,7 +20,8 @@ internal static class Switching
         Program.Check("앞 창", Foreground.Bring(field.Window), Program.Describe(KoreanIme.Front()));
         Program.ownWindow = field.Window;
         InputPoster.Before = Program.Guard;
-        using var typist = new Typist(LanguagePack.Load(Path.Combine(root, "LangPacks", "ko-en")));
+        using var typist = new Typist(LanguagePack.Load(Path.Combine(root, "LangPacks", "ko-en"))) { Verbose = Sentences.Only is not null };
+        if (typist.Verbose) typist.Logged += line => Console.WriteLine($"          {line}");
 
         void Start(bool hangul, bool automatic)
         {
@@ -48,6 +49,8 @@ internal static class Switching
         InputPoster.TypeAsPerson(" qksrkqtmqslek", 35);
         Thread.Sleep(300);
         typist.Settle();
+        // A terminal shows the syllable being composed apart from its line.
+        if (!field.SeesComposition) { KoreanIme.Switch(KoreanIme.Front(), hangul: false); Thread.Sleep(100); KoreanIme.Switch(KoreanIme.Front(), hangul: true); Thread.Sleep(100); }
         Expect("왼쪽 Alt 뒤에 이어 치기(메뉴 안 열림)", "안녕하세요 반갑습니다", "한글");
 
         Start(hangul: true, automatic: false);
@@ -60,10 +63,13 @@ internal static class Switching
         InputPoster.Hold(LeftAlt, 700, InputPoster.PersonTag);
         Thread.Sleep(300);
         typist.Settle();
-        // Held long it is Windows' own Alt: the menu bar may take the focus; Esc gives it back.
+        // Held long it is Windows' own Alt: the menu bar may take the focus; Esc gives it back
+        // (in a terminal Esc clears the line, and the line is read without the focus).
+        var heldLong = field.SeesComposition ? null : field.Text();
         InputPoster.Keys([InputPoster.Escape], 30, InputPoster.PersonTag);
         Thread.Sleep(300);
-        Program.Check("왼쪽 Alt를 오래 누름(스위치 아님)", field.Text() == field.Expected("dkssud"), Program.Show(field.Text()));
+        heldLong ??= field.Text();
+        Program.Check("왼쪽 Alt를 오래 누름(스위치 아님)", heldLong == field.Expected("dkssud"), Program.Show(heldLong));
 
         typist.Switch = SwitchKey.RightControl;
         Start(hangul: false, automatic: false);

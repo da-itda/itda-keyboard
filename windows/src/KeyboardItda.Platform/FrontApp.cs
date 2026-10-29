@@ -45,14 +45,28 @@ public readonly record struct FrontApp(nint Window, string Program, string Class
         finally { Native.CloseHandle(process); }
     }
 
-    /// <summary>The focused field is a password: keys there are never followed.</summary>
-    public static bool FocusIsPassword()
+    /// <summary>The focused field: which one (UI Automation's runtime id, null if unknown), a
+    /// password (keys there are never followed), or a terminal drawn in a web page.</summary>
+    public readonly record struct Field(string? Id, bool Password, bool Terminal);
+
+    /// <summary>xterm.js (the terminals of VS Code, Cursor, Orca, Hyper, Tabby …) takes keys in a
+    /// hidden text area that stays empty: the screen check would read nothing there.</summary>
+    private const string XtermInput = "xterm-helper-textarea";
+
+    public static Field FocusedField()
     {
-        try { return AutomationElement.FocusedElement?.Current.IsPassword == true; }
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element is null) return default;
+            var current = element.Current;
+            return new Field(string.Join('.', element.GetRuntimeId()), current.IsPassword,
+                             current.ClassName?.Contains(XtermInput, StringComparison.Ordinal) == true);
+        }
         catch (Exception exception) when (exception is ElementNotAvailableException or InvalidOperationException
                                               or System.Runtime.InteropServices.COMException)
         {
-            return false;
+            return default;
         }
     }
 }

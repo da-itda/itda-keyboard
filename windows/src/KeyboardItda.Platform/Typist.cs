@@ -25,11 +25,16 @@ public sealed class Typist : IDisposable
 
     // The app in front, as the hook knows it.
     private nint frontWindow;
+    private string? focusId;
     private bool terminal;
     private bool password;
+    /// <summary>The app and field kind last logged.</summary>
+    private string? lastPlace;
     /// <summary>The Korean IME's mode in the focused window: read when the focus moves, followed
     /// through the 한/영 key and the app's own switches. Null when it is not the Korean IME.</summary>
     private InputMode? mode;
+    private int hangulKeys;
+    private double lastHangulKey = double.NegativeInfinity;
     private readonly HashSet<uint> down = [];
 
     // Keys held while a word is replaced (the Mac's KeyMonitor.hold).
@@ -138,26 +143,40 @@ public sealed class Typist : IDisposable
         var app = FrontApp.Read();
         var target = KoreanIme.Front();
         var state = KoreanIme.IsKorean(target) ? KoreanIme.Read(target) : null;
-        var isPassword = FrontApp.FocusIsPassword();
+        var field = FrontApp.FocusedField();
+        var place = $"{app.Program}{(app.Terminal || field.Terminal ? " 터미널" : "")}{(state is null ? " 입력기 모름" : "")}";
         lock (gate)
         {
-            if (app.Window != frontWindow) session.ContextLost();
+            // Another window, or another field in it (Orca's chat box and its terminal are one
+            // window): the word typed before is not where the caret is now.
+            if (app.Window != frontWindow || (field.Id is not null && focusId is not null && field.Id != focusId)) session.ContextLost();
             frontWindow = app.Window;
-            terminal = app.Terminal;
-            password = isPassword;
+            focusId = field.Id;
+            terminal = app.Terminal || field.Terminal;
+            password = field.Password;
             mode = state is { } known ? known.Hangul ? InputMode.Korean : InputMode.English : null;
         }
+        if (place != lastPlace) Log($"앞 {place}");
+        lastPlace = place;
     }
 
-    /// <summary>The mode, read again a moment after the 한/영 key (the IME takes it in its turn).</summary>
-    private void ConfirmMode()
+    /// <summary>The mode, read again a moment after the 한/영 key (the IME takes it in its turn),
+    /// and after each word: a mode followed wrong would judge every word after it wrong.</summary>
+    private void ConfirmMode(int waitMs)
     {
-        Thread.Sleep(80);
+        Thread.Sleep(waitMs);
+        int flipsBefore;
+        lock (gate) flipsBefore = hangulKeys;
         var target = KoreanIme.Front();
         if (!KoreanIme.IsKorean(target) || KoreanIme.Read(target) is not { } state) return;
+        var confirmed = state.Hangul ? InputMode.Korean : InputMode.English;
         lock (gate)
         {
-            if (holdingSince is null && outstanding == 0) mode = state.Hangul ? InputMode.Korean : InputMode.English;
+            // A 한/영 key on its way to the IME: the read may be from before it; the confirmation
+            // after that key comes later.
+            if (holdingSince is not null || outstanding != 0 || hangulKeys != flipsBefore || Now - lastHangulKey < 0.08) return;
+            if (mode != confirmed) Log($"모드가 달라 있음: {(confirmed == InputMode.Korean ? "한" : "영")}");
+            mode = confirmed;
         }
     }
 
@@ -204,7 +223,9 @@ public sealed class Typist : IDisposable
             {
                 var previous = mode;
                 if (mode is { } current) mode = current == InputMode.Korean ? InputMode.English : InputMode.Korean;
-                jobs.Add(ConfirmMode);
+                hangulKeys++;
+                lastHangulKey = now;
+                jobs.Add(() => ConfirmMode(80));
                 CarryOut(session.SourceSwitched(previous));
                 return false;
             }
@@ -342,6 +363,7 @@ public sealed class Typist : IDisposable
         if (effects.Note is { } note)
             Log($"단어 {(note.Screen == InputMode.Korean ? "한" : "영")} {note.Reason} {note.Margin:F2}{(note.Converted ? " → 변환" : "")}{(Verbose || LogWords ? $" {note.Word}" : "")}");
         if (effects.Conversion is { } conversion) jobs.Add(() => Convert(conversion));
+        if (effects.Note is not null) jobs.Add(() => ConfirmMode(0));
     }
 
     private void SwitchPressed(double at)
@@ -423,6 +445,9 @@ public sealed class Typist : IDisposable
             }
             else
             {
+                // Nothing on screen to go by: the IME's mode as it is now, over the one followed.
+                var live = KoreanIme.Front() is var front && KoreanIme.IsKorean(front) ? KoreanIme.Read(front) : null;
+                if (live is { } state) current = state.Hangul ? InputMode.Korean : InputMode.English;
                 choice = conversion.Choices.FirstOrDefault(c => c.Screen == current);
                 if (choice is null) { Finish(null, current is null ? "입력기 모름" : "바꿀 것 없음"); return; }
             }

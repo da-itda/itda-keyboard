@@ -72,6 +72,23 @@ internal static class Program
                         $"--user-data-dir=\"{System.IO.Path.Combine(temp, "kbitda-chrome")}\" --no-first-run --no-default-browser-check --new-window \"{page}\"")
                         { UseShellExecute = true });
                 }),
+                // A terminal drawn in a page (xterm.js, as in VS Code, Cursor, Orca): keys go to a
+                // hidden text area that stays empty; the line is echoed in the page and in its title.
+                "xterm" => new AppField("크롬 xterm", "Chrome_WidgetWin_1", null, lines: true, _ =>
+                {
+                    var temp = System.IO.Path.GetTempPath();
+                    var page = System.IO.Path.Combine(temp, "kbitda-xterm.html");
+                    System.IO.File.WriteAllText(page, XtermPage);
+                    Process.Start(new ProcessStartInfo(@"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                        $"--user-data-dir=\"{System.IO.Path.Combine(temp, "kbitda-chrome")}\" --no-first-run --no-default-browser-check --new-window \"{page}\"")
+                        { UseShellExecute = true });
+                }, read: window =>
+                {
+                    var title = KoreanIme.Front().Window == window ? KoreanIme.Front().Title : "";
+                    var start = title.IndexOf("kbitda>", StringComparison.Ordinal);
+                    var end = title.LastIndexOf('<');
+                    return start < 0 || end < start ? "(읽을 수 없음)" : title[(start + 7)..end].TrimEnd();
+                }),
                 "terminal" => new AppField("Windows 터미널", "CASCADIA_HOSTING_WINDOW_CLASS", null, lines: true,
                                            _ => Process.Start(new ProcessStartInfo("wt.exe", "-w new cmd.exe /k prompt $G") { UseShellExecute = true })),
                 _ => throw new ArgumentException(name),
@@ -374,7 +391,38 @@ internal static class Program
     /// <summary>A real app's window, opened for the run and closed after. Its text is read
     /// back through UI Automation: the whole document, or (a console) the line being typed,
     /// after the prompt "&gt;".</summary>
-    private sealed class AppField(string name, string windowClass, string? file, bool lines, Action<string> launch) : Field
+    private const string XtermPage = """
+        <!doctype html><meta charset=utf-8><title>kbitda></title>
+        <link rel=stylesheet href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+        <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+        <div id=t></div>
+        <script>
+        const term = new Terminal({ cols: 100, rows: 10 });
+        term.open(document.getElementById('t'));
+        let line = [], caret = 0;
+        const show = () => {
+          const before = line.slice(0, caret).join('');
+          term.write('\r\x1b[2K> ' + line.join('') + '\r\x1b[' + (2 + [...before].reduce((w, c) => w + (c.codePointAt(0) >= 0x1100 ? 2 : 1), 0)) + 'C');
+          document.title = 'kbitda>' + line.join('') + '<';
+        };
+        // As a shell's line: Esc clears it, ← → move the caret, Backspace takes the character before it.
+        term.onData(data => {
+          if (data === '\x1b') { line = []; caret = 0; }
+          else if (data === '\x1b[D') caret = Math.max(0, caret - 1);
+          else if (data === '\x1b[C') caret = Math.min(line.length, caret + 1);
+          else if (data.startsWith('\x1b')) return;
+          else for (const c of data) {
+            if (c === '\x7f') { if (caret > 0) { line.splice(caret - 1, 1); caret--; } }
+            else if (c >= ' ') line.splice(caret++, 0, c);
+          }
+          show();
+        });
+        show(); term.focus();
+        </script>
+        """;
+
+    private sealed class AppField(string name, string windowClass, string? file, bool lines, Action<string> launch,
+                                  Func<nint, string>? read = null) : Field
     {
         private System.Windows.Automation.AutomationElement? element;
 
@@ -406,6 +454,7 @@ internal static class Program
 
         public override string Text()
         {
+            if (read is not null) return read(Window);
             if (!lines) return (FocusText.Document() ?? "(읽을 수 없음)").TrimEnd('\r', '\n');
             var document = FocusText.Document();
             if (document is null) return "(읽을 수 없음)";
