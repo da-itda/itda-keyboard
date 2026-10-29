@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What keyboard-itda needs from Windows: the keys (a low-level keyboard hook), the
+       Korean input method's Hangul/English mode, posting Backspace and text (SendInput),
+       and the text around the caret (UI Automation). The decisions are the engine's. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>KeyboardItda.Platform</RootNamespace>
+    <!-- UI Automation (System.Windows.Automation) comes with the WPF framework. -->
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KeyboardItda.Engine\KeyboardItda.Engine.csproj" />
+  </ItemGroup>
+
+</Project>
