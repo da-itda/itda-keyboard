@@ -165,10 +165,12 @@ final class AppModel: ObservableObject {
         _ = serviceWatch.sample()
         serviceWatchTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let load = self.serviceWatch.sample(), load.percent >= 10 else { return }
-                kill(load.pid, SIGKILL)
-                self.log.notice("CursorUIViewService at \(Int(load.percent), privacy: .public)% CPU for 30 s; restarted")
-                DevTypingLog.write("macOS 표시 프로그램 재시작", ["cpu": Int(load.percent)])
+                guard let self else { return }
+                for load in self.serviceWatch.sample() where load.percent >= 10 {
+                    kill(load.pid, SIGKILL)
+                    self.log.notice("CursorUIViewService at \(Int(load.percent), privacy: .public)% CPU for 30 s; restarted")
+                    DevTypingLog.write("macOS 표시 프로그램 재시작", ["cpu": Int(load.percent)])
+                }
             }
         }
     }

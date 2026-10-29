@@ -40,33 +40,39 @@ enum SystemIndicator {
 /// holds nothing of the person's; killed, macOS starts a fresh one when it next needs it.
 /// Asked of the kernel (libproc), not of `ps`, so watching costs next to nothing.
 struct CursorServiceWatch {
-    private var pid: pid_t = 0
-    private var lastCPU: UInt64 = 0
+    /// Per process of that name: CPU time when last looked at.
+    private var lastCPU: [pid_t: UInt64] = [:]
     private var lastAt: UInt64 = 0
 
-    /// The service's average CPU share since the last call, in percent; nil the first time
-    /// or when it is not running.
-    mutating func sample() -> (pid: pid_t, percent: Double)? {
-        if pid == 0 || cpuNanoseconds(pid) == nil { pid = Self.findService(); lastAt = 0 }
-        guard pid != 0, let cpu = cpuNanoseconds(pid) else { return nil }
+    /// Each such process's average CPU share since the last call, in percent; empty the
+    /// first time. Every process of that name, not the first found: a second one stuck
+    /// beside a quiet one would go unseen.
+    mutating func sample() -> [(pid: pid_t, percent: Double)] {
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        defer { lastCPU = cpu; lastAt = now }
-        guard lastAt != 0, now > lastAt, cpu >= lastCPU else { return nil }
-        return (pid, Double(cpu - lastCPU) / Double(now - lastAt) * 100)
+        var current: [pid_t: UInt64] = [:]
+        for pid in Self.findServices() {
+            if let cpu = Self.cpuNanoseconds(pid) { current[pid] = cpu }
+        }
+        defer { lastCPU = current; lastAt = now }
+        guard lastAt != 0, now > lastAt else { return [] }
+        return current.compactMap { pid, cpu in
+            guard let before = lastCPU[pid], cpu >= before else { return nil }
+            return (pid, Double(cpu - before) / Double(now - lastAt) * 100)
+        }
     }
 
-    private static func findService() -> pid_t {
+    private static func findServices() -> [pid_t] {
         var pids = [pid_t](repeating: 0, count: 4096)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        for pid in pids.prefix(Int(max(count, 0))) where pid > 0 {
+        return pids.prefix(Int(max(count, 0))).filter { pid in
+            guard pid > 0 else { return false }
             var name = [CChar](repeating: 0, count: 256)
             proc_name(pid, &name, UInt32(name.count))
-            if String(cString: name) == "CursorUIViewService" { return pid }
+            return String(cString: name) == "CursorUIViewService"
         }
-        return 0
     }
 
-    private func cpuNanoseconds(_ pid: pid_t) -> UInt64? {
+    private static func cpuNanoseconds(_ pid: pid_t) -> UInt64? {
         var info = rusage_info_v2()
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
