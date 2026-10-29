@@ -104,14 +104,18 @@ enum SwitchProbe {
         sources.restoreStartup()
     }
 
-    /// `--probe-switch --stress [n] [method]`: what switching costs macOS's own input source
-    /// label (CursorUIViewService, which draws it by the caret on every switch): its CPU and
-    /// memory before, right after n switches 50 ms apart, and 10 s later. No keys are typed.
+    /// `--probe-switch --stress [n] [--gap ms] [--pairs] [method]`: what switching costs
+    /// macOS's own input source label (CursorUIViewService, which draws it by the caret on
+    /// every switch): its CPU and memory before, halfway, right after n switches `--gap` ms
+    /// apart (50), and 10 s later. `--pairs`: each time there and back 20 ms apart, as a
+    /// word typed in Korean mode and fixed to Korean was. No keys are typed.
     @MainActor
     private static func stress() async {
         let arguments = CommandLine.arguments
         let count = arguments.firstIndex(of: "--stress").flatMap { Int(arguments[min($0 + 1, arguments.count - 1)]) } ?? 500
         let method = arguments.last.flatMap { methods.contains($0) ? $0 : nil } ?? "tsm"
+        let gap = arguments.firstIndex(of: "--gap").flatMap { UInt64(arguments[$0 + 1]) } ?? 50
+        let pairs = arguments.contains("--pairs")
         func service() -> String {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -128,7 +132,7 @@ enum SwitchProbe {
             return "pid \(parts[0]) CPU \(parts[1])% \((Int(parts[2]) ?? 0) / 1024)MB"
         }
         let sources = InputSources()
-        print("방식 \(method), \(count)번")
+        print("방식 \(method), \(count)번, 간격 \(gap)ms\(pairs ? ", 왕복" : "")")
         print("전\t\(service())")
         do {
             var mode: InputMode = sources.currentMode ?? .english
@@ -138,7 +142,12 @@ enum SwitchProbe {
                 }
                 mode = mode == .korean ? .english : .korean
                 select(mode, method: method, believed: mode == .korean ? .english : .korean)
-                try await pause(50)
+                if pairs {
+                    try await pause(20)
+                    mode = mode == .korean ? .english : .korean
+                    select(mode, method: method, believed: mode == .korean ? .english : .korean)
+                }
+                try await pause(gap)
                 if index == count / 2 { print("중간\t\(service())") }
             }
             print("직후\t\(service())")
