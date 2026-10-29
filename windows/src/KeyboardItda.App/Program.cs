@@ -8,7 +8,8 @@ namespace KeyboardItda.App;
 
 /// <summary>
 /// The tray icon and its menu over the Typist: automatic conversion on or off, pause, the
-/// learned words, start with Windows, quit. What it learns and its log stay in
+/// switch key (left Alt or right Ctrl, and the 한자 key), the learned words, start with
+/// Windows, quit. What it learns and its log stay in
 /// %LOCALAPPDATA%\KeyboardItda.
 /// </summary>
 internal static class Program
@@ -24,6 +25,7 @@ internal static class Program
     {
         public bool Automatic { get; set; } = true;
         public bool HanjaKeyIsSwitch { get; set; } = true;
+        public SwitchKey Switch { get; set; } = SwitchKey.LeftAlt;
     }
 
     [STAThread]
@@ -37,7 +39,7 @@ internal static class Program
 
         var settings = Read<Settings>(SettingsFile) ?? new Settings();
         var decider = LanguagePack.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "LangPacks", "ko-en"));
-        using var typist = new Typist(decider) { Automatic = settings.Automatic, HanjaKeyIsSwitch = settings.HanjaKeyIsSwitch, LogWords = true };
+        using var typist = new Typist(decider) { Automatic = settings.Automatic, HanjaKeyIsSwitch = settings.HanjaKeyIsSwitch, Switch = settings.Switch, LogWords = true };
         if (Read<Dictionary<string, InputMode>>(LearnedFile) is { } learned) typist.Learn(learned);
         typist.LearnedChanged += words => Write(LearnedFile, words);
         var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
@@ -50,13 +52,15 @@ internal static class Program
         var automatic = new ToolStripMenuItem("자동 변환") { Checked = settings.Automatic, CheckOnClick = true };
         var pause = new ToolStripMenuItem("일시정지") { CheckOnClick = true };
         var hanja = new ToolStripMenuItem("한자 키도 스위치로") { Checked = settings.HanjaKeyIsSwitch, CheckOnClick = true };
-        var help = new ToolStripMenuItem("스위치: 오른쪽 Ctrl을 혼자 눌렀다 떼기") { Enabled = false };
+        var help = new ToolStripMenuItem("스위치: 혼자 눌렀다 떼기") { Enabled = false };
+        var leftAlt = new ToolStripMenuItem("왼쪽 Alt") { Checked = settings.Switch == SwitchKey.LeftAlt };
+        var rightControl = new ToolStripMenuItem("오른쪽 Ctrl") { Checked = settings.Switch == SwitchKey.RightControl };
         var words = new ToolStripMenuItem();
         var forget = new ToolStripMenuItem("학습한 단어 지우기");
         var startup = new ToolStripMenuItem("윈도우 시작 때 켜기") { Checked = StartsWithWindows(), CheckOnClick = true };
         var openLog = new ToolStripMenuItem("기록 폴더 열기");
         var quit = new ToolStripMenuItem("종료");
-        menu.Items.AddRange([title, new ToolStripSeparator(), automatic, pause, new ToolStripSeparator(), help, hanja,
+        menu.Items.AddRange([title, new ToolStripSeparator(), automatic, pause, new ToolStripSeparator(), help, leftAlt, rightControl, hanja,
                              new ToolStripSeparator(), words, forget, new ToolStripSeparator(), startup, openLog, quit]);
         icon.ContextMenuStrip = menu;
 
@@ -71,6 +75,15 @@ internal static class Program
         menu.Opening += (_, _) => Refresh();
         automatic.CheckedChanged += (_, _) => { settings.Automatic = typist.Automatic = automatic.Checked; Save(); Refresh(); };
         pause.CheckedChanged += (_, _) => { typist.Paused = pause.Checked; Refresh(); };
+        void ChooseSwitch(SwitchKey key)
+        {
+            settings.Switch = typist.Switch = key;
+            leftAlt.Checked = key == SwitchKey.LeftAlt;
+            rightControl.Checked = key == SwitchKey.RightControl;
+            Save();
+        }
+        leftAlt.Click += (_, _) => ChooseSwitch(SwitchKey.LeftAlt);
+        rightControl.Click += (_, _) => ChooseSwitch(SwitchKey.RightControl);
         hanja.CheckedChanged += (_, _) => { settings.HanjaKeyIsSwitch = typist.HanjaKeyIsSwitch = hanja.Checked; Save(); };
         forget.Click += (_, _) =>
         {
@@ -82,7 +95,7 @@ internal static class Program
         // A click on the icon pauses or resumes.
         icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) pause.Checked = !pause.Checked; };
         Refresh();
-        icon.ShowBalloonTip(3000, "키보드잇다", "켜졌습니다. 잘못된 모드로 친 단어를 고쳐 줍니다. 스위치는 오른쪽 Ctrl.", ToolTipIcon.None);
+        icon.ShowBalloonTip(3000, "키보드잇다", $"켜졌습니다. 잘못된 모드로 친 단어를 고쳐 줍니다. 스위치는 {(settings.Switch == SwitchKey.LeftAlt ? "왼쪽 Alt" : "오른쪽 Ctrl")}.", ToolTipIcon.None);
 
         Application.Run();
         icon.Visible = false;

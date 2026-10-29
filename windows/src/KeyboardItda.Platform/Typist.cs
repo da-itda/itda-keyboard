@@ -11,6 +11,8 @@ namespace KeyboardItda.Platform;
 /// thread for each key (it must answer at once) and by the worker thread, which does all
 /// that takes time: reading the screen, posting keys, asking the IME.
 /// </summary>
+public enum SwitchKey { LeftAlt, RightControl }
+
 public sealed class Typist : IDisposable
 {
     private readonly object gate = new();
@@ -38,7 +40,7 @@ public sealed class Typist : IDisposable
     /// <summary>Held keys are let go after this long whatever happens (spec 6.2: 200 ms limit).</summary>
     private const double HoldLimit = 0.3;
 
-    // The switch: right Ctrl, or the 한자 key, pressed and let go on its own within half a second.
+    // The switch, pressed and let go on its own within half a second.
     private double? switchDownAt;
     private bool keyWithSwitch;
 
@@ -57,6 +59,10 @@ public sealed class Typist : IDisposable
     /// <summary>The 한자 key is the switch too (it is where right Ctrl is on Korean keyboards);
     /// then it no longer opens the Hanja list.</summary>
     public bool HanjaKeyIsSwitch { get; set; } = true;
+
+    /// <summary>Which key is the switch. Right Alt cannot be: with the Korean IME it is the
+    /// 한/영 key on most setups (keyboard type 1, kbd101a, as on the PC), as right Ctrl is 한자.</summary>
+    public SwitchKey Switch { get; set; } = SwitchKey.LeftAlt;
 
     /// <summary>What happened, for the development log and tests (no typed text unless asked).</summary>
     public event Action<string>? Logged;
@@ -237,15 +243,28 @@ public sealed class Typist : IDisposable
     }
 
     private bool IsSwitchKey(uint virtualKey) =>
-        virtualKey == UsKeys.RightControl || (HanjaKeyIsSwitch && virtualKey == UsKeys.Hanja);
+        virtualKey == (Switch == SwitchKey.LeftAlt ? UsKeys.LeftAlt : UsKeys.RightControl)
+        || (HanjaKeyIsSwitch && virtualKey == UsKeys.Hanja);
 
     private bool SwitchReleased(uint virtualKey, double now)
     {
+        var pressed = false;
         if (switchDownAt is { } at)
         {
             switchDownAt = null;
-            if (!keyWithSwitch && now - at < 0.5 && !Paused && !password) jobs.Add(() => SwitchPressed(now));
+            pressed = !keyWithSwitch && now - at < 0.5 && !Paused && !password;
         }
+        if (!pressed) return virtualKey == UsKeys.Hanja;
+        if (virtualKey == UsKeys.LeftAlt)
+        {
+            // Alt let go on its own opens the app's menu bar (the next letters would pick menu
+            // items). Held back here, it goes out after a key that means nothing, so Windows
+            // takes it as Alt with a key, not on its own.
+            jobs.Add(() => InputPoster.ReleaseMasked(UsKeys.LeftAlt));
+            jobs.Add(() => SwitchPressed(now));
+            return true;
+        }
+        jobs.Add(() => SwitchPressed(now));
         return virtualKey == UsKeys.Hanja;
     }
 

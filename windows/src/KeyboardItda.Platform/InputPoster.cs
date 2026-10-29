@@ -110,6 +110,23 @@ public static class InputPoster
         return sent;
     }
 
+    /// <summary>Holds <paramref name="virtualKey"/> down for <paramref name="milliseconds"/> (tests).</summary>
+    public static void Hold(ushort virtualKey, int milliseconds, nint tag)
+    {
+        Before?.Invoke();
+        Native.SendInput(1, [Key(virtualKey, false, tag)], Marshal.SizeOf<Native.INPUT>());
+        Thread.Sleep(milliseconds);
+        Native.SendInput(1, [Key(virtualKey, true, tag)], Marshal.SizeOf<Native.INPUT>());
+    }
+
+    /// <summary>Lets <paramref name="modifier"/> go after an unassigned key (0xE8, as AutoHotkey
+    /// masks), so the app does not take it as pressed on its own (Alt alone opens the menu bar).</summary>
+    public static int ReleaseMasked(ushort modifier)
+    {
+        Native.INPUT[] inputs = [Key(0xE8, false), Key(0xE8, true), Key(modifier, true)];
+        return (int)Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Native.INPUT>());
+    }
+
     /// <summary>Holds the keys down in order and lets them go in reverse (Ctrl+A is [0x11, 'A']).</summary>
     public static int Chord(params ushort[] virtualKeys)
     {

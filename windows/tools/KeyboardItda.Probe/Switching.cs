@@ -11,7 +11,7 @@ namespace KeyboardItda.Probe;
 /// </summary>
 internal static class Switching
 {
-    private const ushort RightControl = 0xA3, Hanja = 0x19, Left = 0x25;
+    private const ushort RightControl = 0xA3, Hanja = 0x19, Left = 0x25, LeftAlt = 0xA4;
 
     public static void Run(Program.Field field, string root)
     {
@@ -42,17 +42,44 @@ internal static class Switching
 
         Start(hangul: false, automatic: false);
         InputPoster.TypeAsPerson("dkssudgktpdy", 35);
-        Press(RightControl);
-        Expect("치던 단어(영어 모드 → 한글)", "안녕하세요", "한글");
+        Press(LeftAlt);
+        Expect("왼쪽 Alt(영어 모드 → 한글)", "안녕하세요", "한글");
+        // Alt alone would have put the focus on the menu bar: the next keys must still type.
+        InputPoster.TypeAsPerson(" qksrkqtmqslek", 35);
+        Thread.Sleep(300);
+        typist.Settle();
+        Expect("왼쪽 Alt 뒤에 이어 치기(메뉴 안 열림)", "안녕하세요 반갑습니다", "한글");
 
         Start(hangul: true, automatic: false);
         InputPoster.TypeAsPerson("rmfjsep", 35);
+        Press(LeftAlt);
+        Expect("왼쪽 Alt(한글 모드 → 영어)", "rmfjsep", "영어");
+
+        Start(hangul: false, automatic: false);
+        InputPoster.TypeAsPerson("dkssud", 35);
+        InputPoster.Hold(LeftAlt, 700, InputPoster.PersonTag);
+        Thread.Sleep(300);
+        typist.Settle();
+        // Held long it is Windows' own Alt: the menu bar may take the focus; Esc gives it back.
+        InputPoster.Keys([InputPoster.Escape], 30, InputPoster.PersonTag);
+        Thread.Sleep(300);
+        Program.Check("왼쪽 Alt를 오래 누름(스위치 아님)", field.Text() == field.Expected("dkssud"), Program.Show(field.Text()));
+
+        typist.Switch = SwitchKey.RightControl;
+        Start(hangul: false, automatic: false);
+        InputPoster.TypeAsPerson("dkssudgktpdy", 35);
         Press(RightControl);
+        Expect("오른쪽 Ctrl로 바꿔 둔 때", "안녕하세요", "한글");
+        typist.Switch = SwitchKey.LeftAlt;
+
+        Start(hangul: true, automatic: false);
+        InputPoster.TypeAsPerson("rmfjsep", 35);
+        Press(LeftAlt);
         Expect("치던 단어(한글 모드 → 영어)", "rmfjsep", "영어");
 
         Start(hangul: false, automatic: false);
         InputPoster.TypeAsPerson("dkssud ", 35);
-        Press(RightControl);
+        Press(LeftAlt);
         Expect("띄어쓰기 뒤", "안녕 ", "한글");
 
         Start(hangul: false, automatic: false);
@@ -64,7 +91,7 @@ internal static class Switching
         InputPoster.TypeAsPerson("dkssud world", 35);
         for (var step = 0; step < 6; step++) InputPoster.Keys([Left], 30, InputPoster.PersonTag);
         Thread.Sleep(400);
-        Press(RightControl);
+        Press(LeftAlt);
         Expect("커서를 옮긴 뒤", "안녕 world", "한글");
 
         Start(hangul: false, automatic: true);
@@ -72,13 +99,13 @@ internal static class Switching
         Thread.Sleep(400);
         typist.Settle();
         var converted = field.Text();
-        Press(RightControl);
+        Press(LeftAlt);
         Expect($"자동 변환 되돌리기({Program.Show(converted)} 뒤)", "dkssud ", "영어");
 
         Start(hangul: false, automatic: false);
         InputPoster.TypeAsPerson("dkssud", 35);
-        Press(RightControl);
-        Press(RightControl);
+        Press(LeftAlt);
+        Press(LeftAlt);
         Expect("스위치 두 번(되돌아감)", "dkssud", "영어");
     }
 }
