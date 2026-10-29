@@ -211,6 +211,46 @@ enum Probe {
         return texts.filter { !["한", "A", "⌘"].contains($0) }.max { $0.count < $1.count }
     }
 
+    /// `--via-app --keys <file>`: each line `korean|english<TAB>keys<TAB>expected` types
+    /// the keys exactly (⌫ Backspace, ⇄ ⌃Space, … a pause) from that input source and checks
+    /// what the field shows, for the cases a person reported (an extra Backspace needed,
+    /// ㅣlogitech, keys lost after switching).
+    @MainActor
+    private static func runKeyCases(sources: InputSources) async -> Bool {
+        let arguments = CommandLine.arguments
+        guard let path = arguments.firstIndex(of: "--keys").map({ arguments[$0 + 1] }),
+              let file = try? String(contentsOfFile: path, encoding: .utf8)
+        else { print("키 파일 없음"); return false }
+        let cases = file.split(separator: "\n").filter { !$0.hasPrefix("#") }
+            .map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+            .filter { $0.count >= 3 }
+        let repeats = arguments.firstIndex(of: "--repeat").flatMap { Int(arguments[$0 + 1]) } ?? 1
+        var right = 0, done = 0
+        do {
+            for fields in cases {
+                for _ in 0..<repeats {
+                    sources.select(.english)
+                    try await pause(80)
+                    try await clear()
+                    sources.select(fields[0] == "korean" ? .korean : .english)
+                    try await pause(150)
+                    try await type(fields[1])
+                    try await pause(settle + 300)
+                    let shown = inTerminal ? readWrapped() : trimmed(ScreenText.focusedValue() ?? "?")
+                    done += 1
+                    let ok = shown.lowercased() == fields[2].lowercased()
+                    if ok { right += 1 }
+                    print("\(ok ? "✓" : "✗")\t\(fields[0] == "korean" ? "한" : "영")\t\(fields[1])\t기대 \(fields[2])\t→ \(shown)")
+                }
+            }
+        } catch let stop as Stop {
+            print("중단: \(stop.reason)")
+        } catch {}
+        sources.restoreStartup()
+        print("경우 \(right)/\(done) 일치")
+        return right == done
+    }
+
     /// `--via-app --sentences <file> [--start english|korean] [--limit n]`: types each
     /// scenario sentence with real keys, never switching the input source (the person who
     /// forgot to), then a space, and prints what the field shows.
@@ -325,6 +365,7 @@ enum Probe {
         print("case\tresult\tscreen\tsource\tafter\tscreen_check\ttotal_ms")
         if CommandLine.arguments.contains("--preview") { return await runPreview(sources: sources) }
         if CommandLine.arguments.contains("--sentences") { return await runSentences(sources: sources) }
+        if CommandLine.arguments.contains("--keys") { return await runKeyCases(sources: sources) }
         do {
             // A terminal has no screen check, so a wrong buffer is not caught there.
             let automatic = CommandLine.arguments.contains("--auto")
