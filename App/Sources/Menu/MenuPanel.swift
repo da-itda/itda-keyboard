@@ -181,7 +181,7 @@ private struct PanelBackground: View {
     }
 }
 
-/// An icon in a tinted rounded square, a title with an optional line under it, and a control.
+/// A colored icon, a title with an optional line under it, and a control.
 private struct Row<Trailing: View>: View {
     let icon: String
     var tint: Color = .gray
@@ -194,8 +194,7 @@ private struct Row<Trailing: View>: View {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
+                .frame(width: 24, height: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1).truncationMode(.middle)
                 if let subtitle {

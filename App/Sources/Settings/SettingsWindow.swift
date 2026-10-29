@@ -215,7 +215,7 @@ private struct AdvancedSettings: View {
             Section {
                 Toggle(isOn: $model.showsSystemIndicator) {
                     Text("macOS 입력 소스 표시 (커서 옆 한/A)")
-                    Text("키보드잇다가 입력 소스를 바꿀 때마다 macOS가 커서 옆에 한/A를 띄웁니다. 빠르게 여러 번 바뀌면 이 표시를 그리는 macOS 프로그램이 CPU를 계속 쓰며 멈추는 일이 있어(2026-10 확인) 꺼 두기를 권합니다. 켜 두는 동안 그 프로그램이 CPU를 계속 쓰면 키보드잇다가 다시 끄고 알려 드립니다.")
+                    Text("키보드잇다가 입력 소스를 바꿀 때마다 macOS가 커서 옆에 한/A를 띄웁니다. 빠르게 여러 번 바뀌면 이 표시를 그리는 macOS 프로그램이 CPU를 계속 쓰며 멈추는 일이 있어(2026-10 확인) 꺼 두기를 권합니다. 켜 두든 꺼 두든 그 프로그램이 30초 동안 CPU를 15% 넘게 쓰면 키보드잇다가 바로 다시 시작시킵니다(표시만 그리는 프로그램이라 잃는 것이 없습니다).")
                 }
             } header: {
                 Text("macOS 표시")
