@@ -88,6 +88,7 @@ private struct MenuContent: View {
             ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
         }
         Toggle("되돌아가면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
+        Toggle("macOS 입력 소스 표시 (커서 옆 한/A)", isOn: $model.showsSystemIndicator)
         Toggle(model.devTypingLog ? "개발용 입력 기록 중 (모든 입력 저장)" : "개발용 입력 기록 (모든 입력 저장)",
                isOn: $model.devTypingLog)
         Button("설정…") { SettingsWindow.open(model: model) }

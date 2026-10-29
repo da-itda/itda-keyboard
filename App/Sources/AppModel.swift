@@ -84,6 +84,14 @@ final class AppModel: ObservableObject {
             session.earlySwitch = earlySwitch
         }
     }
+    /// macOS's own 한/A label by the caret on every switch (SystemIndicator): off unless the
+    /// person turns it on, since quick switches leave the service drawing it at 100% CPU.
+    @Published var showsSystemIndicator = UserDefaults.standard.bool(forKey: "showsSystemIndicator") {
+        didSet {
+            UserDefaults.standard.set(showsSystemIndicator, forKey: "showsSystemIndicator")
+            SystemIndicator.apply(shown: showsSystemIndicator)
+        }
+    }
     /// The key that ended a word waits until the word is fixed (`defaults write
     /// com.keyboarditda.mac holdBoundary -bool false` sends it first, as before).
     private let holdsBoundary = UserDefaults.standard.object(forKey: "holdBoundary") as? Bool ?? true
@@ -142,6 +150,7 @@ final class AppModel: ObservableObject {
     private init() {}
 
     func start() {
+        SystemIndicator.apply(shown: showsSystemIndicator)
         converter.switchMethod = switchMethod
         session.learned = learned.entries
         session.automatic = automatic
@@ -209,6 +218,7 @@ final class AppModel: ObservableObject {
 
     func stop() {
         inputSources.restoreStartup()
+        SystemIndicator.restore()
     }
 
     func togglePause() {

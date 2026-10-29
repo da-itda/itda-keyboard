@@ -102,6 +102,9 @@ struct SettingsView: View {
             }
             Section("되돌아가 확인") {
                 Toggle("커서를 단어 뒤로 되돌리면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
+                Toggle("macOS 입력 소스 표시 (커서 옆 한/A)", isOn: $model.showsSystemIndicator)
+                Text("keyboard-itda가 입력 소스를 바꿀 때마다 macOS가 커서 옆에 한/A를 띄웁니다. 빠르게 여러 번 바뀌면 이 표시를 그리는 macOS 프로그램이 CPU를 계속 쓰는 일이 있어 기본으로 꺼 둡니다. 앱을 끄면 원래 설정으로 돌아갑니다.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("화살표나 클릭으로 단어 바로 뒤에 커서를 두면 `ㅡㅇ약` 옆에 `A mddir ⌘`처럼 뜹니다. 맞으면 오른쪽 ⌘로 바꿉니다.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
