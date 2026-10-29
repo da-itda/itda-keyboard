@@ -20,7 +20,7 @@ EXECUTABLE = "keyboard-itda"
 # off it, so it never changes with the display name or the version.
 BUNDLE_ID = "com.keyboarditda.mac"
 VERSION = "0.1.0"
-BUILD = "37"
+BUILD = "38"
 
 
 def developer_id_identity():
@@ -55,7 +55,7 @@ def build(identity):
     info = {
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleName": "keyboard-itda",
-        "CFBundleDisplayName": "keyboard-itda",
+        "CFBundleDisplayName": "키보드잇다",
         "CFBundleExecutable": EXECUTABLE,
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,

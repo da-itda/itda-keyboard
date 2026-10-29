@@ -27,8 +27,64 @@ final class AppModel: ObservableObject {
     @Published private(set) var programNames: [String] = []
     /// What the switch taught, for Settings: keys, the language meant, how it reads.
     @Published private(set) var learnedList: [LearnedEntry] = []
-    /// The frontmost app is a remote desktop or a virtual machine: nothing is converted.
+    /// The frontmost app is one keyboard-itda stays out of: a remote desktop, a virtual
+    /// machine, or one the person turned it off for.
     @Published private(set) var inExcludedApp = false
+    /// The frontmost app, for the menu's "이 앱에서는 끄기".
+    @Published private(set) var frontAppID = ""
+    @Published private(set) var frontAppName = ""
+    /// Apps the person turned keyboard-itda off for, by bundle identifier.
+    @Published private(set) var disabledApps = Set(UserDefaults.standard.stringArray(forKey: "disabledApps") ?? [])
+    /// The last word fixed, for the menu: as it was on screen and as it became. Kept in
+    /// memory only.
+    @Published private(set) var lastFix: (from: String, to: String, kind: String)?
+    /// The tab the settings window opens on.
+    @Published var settingsTab = SettingsTab.general
+
+    /// The menu's one switch for both ways of switching while typing.
+    var switchesWhileTyping: Bool {
+        get { switchWhileTyping && earlySwitch }
+        set {
+            switchWhileTyping = newValue
+            earlySwitch = newValue
+        }
+    }
+
+    /// Turns keyboard-itda off or on again for the frontmost app.
+    func setDisabledForFrontApp(_ off: Bool) {
+        setDisabled(frontAppID, off)
+    }
+
+    /// Turns keyboard-itda off or on again for an app.
+    func setDisabled(_ bundleID: String, _ off: Bool) {
+        guard !bundleID.isEmpty else { return }
+        if off { disabledApps.insert(bundleID) } else { disabledApps.remove(bundleID) }
+        UserDefaults.standard.set(disabledApps.sorted(), forKey: "disabledApps")
+        session.contextLost()
+        preview.hide()
+        refreshExcluded()
+    }
+
+    #if DEBUG
+    /// Sets the state the menu shows, for `--render-menu` (debug builds only).
+    func showcase(_ state: String) {
+        accessibility = state != "permission"
+        inputMonitoring = state != "permission"
+        tapRunning = state != "permission"
+        packLoaded = true
+        isPaused = state == "paused"
+        sourceName = "한국어 두벌식"
+        learnedCount = 13
+        frontAppID = "com.mitchellh.ghostty"
+        frontAppName = "Ghostty"
+        disabledApps = state == "off-here" ? [frontAppID] : []
+        inExcludedApp = state == "off-here"
+        lastFix = state == "fresh" ? nil : ("ㅣㅐ햣ㄷ초", "logitech", "자동")
+    }
+    #endif
+
+    /// Whether the frontmost app is one keyboard-itda always stays out of, whatever the person says.
+    var frontAppAlwaysExcluded: Bool { ExcludedApps.bundleIDs.contains(frontAppID) }
     @Published var automatic = UserDefaults.standard.object(forKey: "automatic") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(automatic, forKey: "automatic")
@@ -53,6 +109,14 @@ final class AppModel: ObservableObject {
             case .off: "끔"
             case .mistyped: "잘못 치는 것 같을 때만 (첫 키부터 판단)"
             case .always: "항상 (첫 키부터 다른 언어 읽기)"
+            }
+        }
+
+        var shortLabel: String {
+            switch self {
+            case .off: "끔"
+            case .mistyped: "틀릴 때"
+            case .always: "항상"
             }
         }
     }
@@ -405,6 +469,11 @@ final class AppModel: ObservableObject {
                               done: { [weak self] record, carried in
                                   guard let self else { return }
                                   self.lastRecord = record
+                                  if let (_, plan) = carried {
+                                      let from = plan.expectedOnScreen.trimmingCharacters(in: .whitespaces)
+                                      let to = plan.insert.trimmingCharacters(in: .whitespaces)
+                                      if !to.isEmpty || !from.isEmpty { self.lastFix = (from, to, record.kind) }
+                                  }
                                   DevTypingLog.write("변환", [
                                       "kind": record.kind, "result": record.result.rawValue,
                                       "direction": record.direction, "deleted": record.deleteCount,
@@ -449,7 +518,13 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshExcluded() {
-        let excluded = ExcludedApps.frontmostIsExcluded
+        let front = NSWorkspace.shared.frontmostApplication
+        // The menu itself brings keyboard-itda forward; the app before it is the one meant.
+        if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
+            frontAppID = front?.bundleIdentifier ?? ""
+            frontAppName = front?.localizedName ?? frontAppID
+        }
+        let excluded = ExcludedApps.frontmostIsExcluded || disabledApps.contains(frontAppID)
         monitor.isExcluded = excluded
         inExcludedApp = excluded
     }
