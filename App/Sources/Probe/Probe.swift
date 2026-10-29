@@ -459,12 +459,33 @@ enum Probe {
     }
 
     /// Stops unless the probe's own window has keyboard focus.
+    /// The Ghostty instance probe.sh started for probe.command.
+    nonisolated(unsafe) private static let ghosttyProbePID: pid_t? = {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        task.arguments = ["-nf", "ghostty.*probe.command"]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        try? task.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return String(data: data, encoding: .utf8).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }()
+
     @MainActor
     private static func guardFocus() throws {
         guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == appID else {
             throw Stop(reason: "\(appID)이 앞에 있지 않아 멈춤")
         }
         guard inTerminal else { return }
+        // Ghostty replaces the title the probe's shell sets with the folder (`~`), so its
+        // window is known by its own process: the instance started for probe.command.
+        if inGhostty {
+            guard front.processIdentifier == ghosttyProbePID else {
+                throw Stop(reason: "시험 창이 아닌 창에 포커스가 있어 멈춤")
+            }
+            return
+        }
         var window: CFTypeRef?
         var title: CFTypeRef?
         let app = AXUIElementCreateApplication(front.processIdentifier)

@@ -135,8 +135,8 @@ final class Converter {
             let (screen, plan) = chosen
             let staysKorean = Self.koreanStaysKorean && kind == .automatic && screen == .korean && plan.target == .korean
             let replace = { [self] (commitWaited: Double) in
-                EventPoster.backspaces(plan.deleteCount)
-                EventPoster.text(plan.insert)
+                EventPoster.backspaces(plan.deleteCount, paced: untrusted)
+                EventPoster.text(plan.insert, paced: untrusted)
                 // The app is in English now, whichever mode the word was typed in, unless it
                 // stayed Korean throughout.
                 if plan.target == .korean, !staysKorean { switchSource(to: .korean, from: .english) }

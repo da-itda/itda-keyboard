@@ -13,17 +13,24 @@ enum EventPoster {
     /// TextEdit types a newline for it.
     private static let textKeyCode: CGKeyCode = 0x34
 
-    static func backspaces(_ count: Int) {
+    /// - Parameter paced: a few milliseconds between keys, for a terminal: posted back to
+    ///   back, the Backspaces and the text after them reach the program as one read, and a
+    ///   full-screen one (Claude Code's input) dropped them (`offfmf` left as typed).
+    static func backspaces(_ count: Int, paced: Bool = false) {
         guard count > 0 else { return }
         let source = CGEventSource(stateID: .privateState)
         for _ in 0..<count {
             post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: true))
             post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: false))
+            if paced { usleep(pace) }
         }
     }
 
+    /// Between keys sent to a terminal.
+    private static let pace: useconds_t = 4_000
+
     /// Whole chunks, not one event per character, so the text lands in one go (spec 6.2).
-    static func text(_ text: String) {
+    static func text(_ text: String, paced: Bool = false) {
         let source = CGEventSource(stateID: .privateState)
         var chunk: [UniChar] = []
         func flush() {
@@ -33,6 +40,7 @@ enum EventPoster {
                 event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
                 post(event)
             }
+            if paced { usleep(pace) }
             chunk.removeAll()
         }
         for character in text {
