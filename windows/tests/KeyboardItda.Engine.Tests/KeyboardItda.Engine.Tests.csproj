@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KeyboardItda.Engine\KeyboardItda.Engine.csproj" />
+  </ItemGroup>
+
+  <!-- The language pack the Mac ships, shared as it is. -->
+  <ItemGroup>
+    <None Include="..\..\..\LangPacks\ko-en\**" LinkBase="LangPacks\ko-en" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

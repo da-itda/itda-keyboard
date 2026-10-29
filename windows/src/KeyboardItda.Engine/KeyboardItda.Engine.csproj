@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The decision engine, ported from Packages/KeyboardItdaEngine (Swift). No UI and no
+       Windows API, so it builds and is tested anywhere .NET runs, and gives the same
+       answers as the Mac's engine for the same keys (checked against vectors the Swift
+       engine writes, tests/KeyboardItda.Engine.Tests/Parity). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>KeyboardItda.Engine</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="KeyboardItda.Engine.Tests" />
+  </ItemGroup>
+
+</Project>

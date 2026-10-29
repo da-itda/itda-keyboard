@@ -22,3 +22,6 @@ data/
 *.p12
 *.pfx
 *.p8
+
+# Windows PC address and folder (local only)
+tools/windows_pc.env
