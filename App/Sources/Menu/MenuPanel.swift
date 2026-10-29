@@ -15,15 +15,13 @@ struct MenuPanel: View {
             } else {
                 Divider().padding(.vertical, 10)
                 SectionTitle("변환")
-                ToggleRow(icon: "keyboard", title: "자동 변환", subtitle: "띄어쓰기에서 잘못 친 단어 바로잡기",
+                ToggleRow(icon: "keyboard", tint: .blue, title: "자동 변환", subtitle: "띄어쓰기에서 잘못 친 단어 바로잡기",
                           isOn: $model.automatic)
-                ToggleRow(icon: "bolt", title: "치는 중에 바로 바꾸기", subtitle: "처음 몇 키로 알아채 바로 바꿈",
+                ToggleRow(icon: "bolt.fill", tint: .orange, title: "치는 중에 바로 바꾸기", subtitle: "처음 몇 키로 알아채 바로 바꿈",
                           isOn: Binding(get: { model.switchesWhileTyping }, set: { model.switchesWhileTyping = $0 }))
                     .disabled(!model.automatic)
                     .opacity(model.automatic ? 1 : 0.5)
                 previewRow
-                ToggleRow(icon: "character.cursor.ibeam", title: "macOS 한/A 표시", subtitle: "입력 소스가 바뀔 때 커서 옆에",
-                          isOn: $model.showsSystemIndicator)
 
                 Divider().padding(.vertical, 10)
                 SectionTitle("최근")
@@ -31,7 +29,7 @@ struct MenuPanel: View {
                 Button {
                     SettingsWindow.open(model: model, tab: .words)
                 } label: {
-                    Row(icon: "book.closed", title: "학습한 단어 \(model.learnedCount)개", subtitle: "오른쪽 ⌘로 고친 단어") {
+                    Row(icon: "book.closed.fill", tint: .teal, title: "학습한 단어 \(model.learnedCount)개", subtitle: "오른쪽 ⌘로 고친 단어") {
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                 }
@@ -44,6 +42,7 @@ struct MenuPanel: View {
         }
         .padding(14)
         .frame(width: 320)
+        .background(PanelBackground())
     }
 
     // MARK: Parts
@@ -105,7 +104,7 @@ struct MenuPanel: View {
     }
 
     private var previewRow: some View {
-        Row(icon: "text.bubble", title: "말풍선", subtitle: nil) {
+        Row(icon: "text.bubble.fill", tint: .purple, title: "말풍선", subtitle: nil) {
             Picker("", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
                 ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.shortLabel).tag($0) }
             }
@@ -119,10 +118,10 @@ struct MenuPanel: View {
     private var recentRow: some View {
         Group {
             if let fix = model.lastFix {
-                Row(icon: "arrow.uturn.backward", title: "\(fix.from) → \(fix.to)",
+                Row(icon: "arrow.uturn.backward", tint: .green, title: "\(fix.from) → \(fix.to)",
                     subtitle: "\(fix.kind) · 오른쪽 ⌘로 되돌리기") { EmptyView() }
             } else {
-                Row(icon: "arrow.uturn.backward", title: "아직 고친 단어가 없습니다",
+                Row(icon: "arrow.uturn.backward", tint: .green, title: "아직 고친 단어가 없습니다",
                     subtitle: "놓친 단어는 오른쪽 ⌘로 고칩니다") { EmptyView() }
             }
         }
@@ -150,13 +149,14 @@ struct MenuPanel: View {
 
     private var footer: some View {
         HStack {
-            Text("빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")")
+            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") · 빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("설정") { SettingsWindow.open(model: model) }
             Button("종료") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         }
+        .buttonStyle(.bordered)
         .controlSize(.small)
     }
 }
@@ -169,9 +169,22 @@ private struct SectionTitle: View {
     }
 }
 
-/// An icon in a rounded square, a title with an optional line under it, and a control.
+/// The panel's own background: solid, not the translucent menu material that let the
+/// desktop show through, and light or dark with the system.
+private struct PanelBackground: View {
+    var body: some View {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(calibratedWhite: 0.16, alpha: 1)
+                : NSColor(calibratedWhite: 0.975, alpha: 1)
+        })
+    }
+}
+
+/// An icon in a tinted rounded square, a title with an optional line under it, and a control.
 private struct Row<Trailing: View>: View {
     let icon: String
+    var tint: Color = .gray
     let title: String
     let subtitle: String?
     @ViewBuilder let trailing: () -> Trailing
@@ -179,9 +192,10 @@ private struct Row<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(tint)
                 .frame(width: 28, height: 28)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1).truncationMode(.middle)
                 if let subtitle {
@@ -198,12 +212,13 @@ private struct Row<Trailing: View>: View {
 
 private struct ToggleRow: View {
     let icon: String
+    let tint: Color
     let title: String
     let subtitle: String?
     @Binding var isOn: Bool
 
     var body: some View {
-        Row(icon: icon, title: title, subtitle: subtitle) {
+        Row(icon: icon, tint: tint, title: title, subtitle: subtitle) {
             Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)

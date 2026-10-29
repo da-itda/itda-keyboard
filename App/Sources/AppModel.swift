@@ -38,8 +38,6 @@ final class AppModel: ObservableObject {
     /// The last word fixed, for the menu: as it was on screen and as it became. Kept in
     /// memory only.
     @Published private(set) var lastFix: (from: String, to: String, kind: String)?
-    /// The tab the settings window opens on.
-    @Published var settingsTab = SettingsTab.general
 
     /// The menu's one switch for both ways of switching while typing.
     var switchesWhileTyping: Bool {
@@ -154,7 +152,43 @@ final class AppModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(showsSystemIndicator, forKey: "showsSystemIndicator")
             SystemIndicator.apply(shown: showsSystemIndicator)
+            watchIndicator()
         }
+    }
+    private var indicatorWatch: Timer?
+    private var indicatorHotChecks = 0
+
+    /// While the person keeps macOS's label on, the service drawing it is looked at every
+    /// 30 s; stuck near 100% CPU twice running, the label goes off again and the person is
+    /// asked whether to restart that service (it stays stuck until killed).
+    private func watchIndicator() {
+        indicatorWatch?.invalidate()
+        indicatorWatch = nil
+        indicatorHotChecks = 0
+        guard showsSystemIndicator else { return }
+        indicatorWatch = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).async {
+                let load = SystemIndicator.serviceLoad()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.indicatorChecked(load) }
+                }
+            }
+        }
+    }
+
+    private func indicatorChecked(_ load: (pid: pid_t, cpu: Double)?) {
+        guard showsSystemIndicator, let load else { return }
+        indicatorHotChecks = load.cpu >= 80 ? indicatorHotChecks + 1 : 0
+        guard indicatorHotChecks >= 2 else { return }
+        log.notice("CursorUIViewService stuck at \(load.cpu, privacy: .public)% CPU; label turned off")
+        showsSystemIndicator = false
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "macOS 입력 소스 표시를 껐습니다"
+        alert.informativeText = "커서 옆 한/A를 그리는 macOS 프로그램(CursorUIViewService)이 CPU를 \(Int(load.cpu))% 쓰며 멈춰 있습니다. 표시를 꺼도 이 프로그램은 다시 시작해야 멈춥니다. 다시 시작하면 macOS가 필요할 때 새로 띄웁니다."
+        alert.addButton(withTitle: "다시 시작")
+        alert.addButton(withTitle: "그대로 두기")
+        if alert.runModal() == .alertFirstButtonReturn { kill(load.pid, SIGKILL) }
     }
     /// The key that ended a word waits until the word is fixed (`defaults write
     /// com.keyboarditda.mac holdBoundary -bool false` sends it first, as before).
@@ -215,6 +249,7 @@ final class AppModel: ObservableObject {
 
     func start() {
         SystemIndicator.apply(shown: showsSystemIndicator)
+        watchIndicator()
         converter.switchMethod = switchMethod
         session.learned = learned.entries
         session.automatic = automatic

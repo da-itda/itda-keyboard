@@ -29,6 +29,26 @@ enum SystemIndicator {
         UserDefaults.standard.removeObject(forKey: originalKey)
     }
 
+    /// The service drawing the label and its CPU share, from `ps`; nil when it is not
+    /// running (macOS starts it when it first needs it).
+    static func serviceLoad() -> (pid: pid_t, cpu: Double)? {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.arguments = ["-axo", "pid=,pcpu=,comm="]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        guard (try? task.run()) != nil else { return nil }
+        // Read before waiting: ps fills the pipe and would wait on us as we wait on it.
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard let line = String(data: data, encoding: .utf8)?.split(separator: "\n")
+            .first(where: { $0.hasSuffix("CursorUIViewService") })
+        else { return nil }
+        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard parts.count >= 2, let pid = pid_t(parts[0]), let cpu = Double(parts[1]) else { return nil }
+        return (pid, cpu)
+    }
+
     private static func write(_ value: Bool?) {
         CFPreferencesSetValue(key, value as CFPropertyList?, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)

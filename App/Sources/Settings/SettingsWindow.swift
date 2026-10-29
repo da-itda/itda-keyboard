@@ -6,47 +6,80 @@ enum SettingsTab: String, CaseIterable {
     case general = "일반"
     case words = "단어"
     case advanced = "고급"
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .words: "character.book.closed"
+        case .advanced: "slider.horizontal.3"
+        }
+    }
 }
 
-/// The settings window. A plain window rather than a SwiftUI Settings scene: a menu bar
-/// app has no app menu to reach one, and it must come to the front over the app in use.
+/// The settings window: the macOS preferences layout, a toolbar with one icon per tab. A
+/// plain window rather than a SwiftUI Settings scene: a menu bar app has no app menu to
+/// reach one, and it must come to the front over the app in use.
 @MainActor
 enum SettingsWindow {
     private static var window: NSWindow?
+    private static var tabs: NSTabViewController?
 
     static func open(model: AppModel, tab: SettingsTab? = nil) {
-        if let tab { model.settingsTab = tab }
         if window == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            let tabs = NSTabViewController()
+            tabs.tabStyle = .toolbar
+            for item in SettingsTab.allCases {
+                let view: AnyView = switch item {
+                case .general: AnyView(GeneralSettings(model: model))
+                case .words: AnyView(WordSettings(model: model))
+                case .advanced: AnyView(AdvancedSettings(model: model))
+                }
+                let tabItem = NSTabViewItem(viewController: NSHostingController(rootView: view.frame(width: 520, height: 600)))
+                tabItem.label = item.rawValue
+                tabItem.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: item.rawValue)
+                tabs.addTabViewItem(tabItem)
+            }
+            let window = NSWindow(contentViewController: tabs)
             window.title = "키보드잇다 설정"
             window.styleMask = [.titled, .closable]
+            window.toolbarStyle = .preference
             window.isReleasedWhenClosed = false
             window.center()
+            self.tabs = tabs
             self.window = window
         }
+        if let tab, let index = SettingsTab.allCases.firstIndex(of: tab) { tabs?.selectedTabViewItemIndex = index }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        TabView(selection: $model.settingsTab) {
-            GeneralSettings(model: model)
-                .tabItem { Label(SettingsTab.general.rawValue, systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-            WordSettings(model: model)
-                .tabItem { Label(SettingsTab.words.rawValue, systemImage: "character.book.closed") }
-                .tag(SettingsTab.words)
-            AdvancedSettings(model: model)
-                .tabItem { Label(SettingsTab.advanced.rawValue, systemImage: "wrench.and.screwdriver") }
-                .tag(SettingsTab.advanced)
+#if DEBUG
+extension SettingsWindow {
+    /// Each tab as a PNG, light and dark, for `--render-menu`.
+    static func renderTabs(model: AppModel, to folder: URL) {
+        for tab in SettingsTab.allCases {
+            for dark in [false, true] {
+                let view: AnyView = switch tab {
+                case .general: AnyView(GeneralSettings(model: model))
+                case .words: AnyView(WordSettings(model: model))
+                case .advanced: AnyView(AdvancedSettings(model: model))
+                }
+                let host = NSHostingView(rootView: view.frame(width: 520, height: 560))
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                host.frame = CGRect(x: 0, y: 0, width: 520, height: 560)
+                let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: folder.appendingPathComponent("settings-\(tab.rawValue)\(dark ? "-dark" : "").png"))
+            }
         }
-        .frame(width: 500, height: 640)
     }
 }
+#endif
 
 private struct Caption: View {
     let text: String
@@ -89,11 +122,9 @@ private struct GeneralSettings: View {
                                                             horizontal: model.previewHorizontal))
                     .opacity(model.showsPreview ? 1 : 0.4)
             }
-            Section("표시") {
+            Section("되돌아가 확인") {
                 Toggle("커서를 단어 뒤로 되돌리면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
                 Caption("화살표나 클릭으로 단어 바로 뒤에 커서를 두면 `ㅡㅇ약` 옆에 `A mddir ⌘`처럼 뜹니다. 맞으면 오른쪽 ⌘로 바꿉니다.")
-                Toggle("macOS 입력 소스 표시 (커서 옆 한/A)", isOn: $model.showsSystemIndicator)
-                Caption("키보드잇다가 입력 소스를 바꿀 때마다 macOS가 커서 옆에 한/A를 띄웁니다. 빠르게 여러 번 바뀌면 이 표시를 그리는 macOS 프로그램이 CPU를 계속 쓰는 일이 있어 기본으로 꺼 둡니다. 키보드잇다를 끄면 원래 설정으로 돌아갑니다.")
             }
         }
         .formStyle(.grouped)
@@ -169,37 +200,61 @@ private struct AdvancedSettings: View {
         Form {
             Section("앱별로 끄기") {
                 if model.disabledApps.isEmpty {
-                    Caption("메뉴의 \"이 앱에서는 끄기\"로 끈 앱이 여기 보입니다. 원격 데스크톱·가상 머신·잠금 화면에서는 항상 꺼져 있습니다.")
+                    Caption("메뉴의 \"이 앱에서는 끄기\"로 끈 앱이 여기 보입니다. 원격 데스크톱·가상 머신·잠금 화면에서는 늘 꺼져 있습니다.")
                 } else {
                     ForEach(model.disabledApps.sorted(), id: \.self) { id in
-                        HStack {
-                            Text(AppName.of(id))
-                            Text(id).font(.caption).foregroundStyle(.secondary)
-                            Spacer()
+                        LabeledContent {
                             Button("다시 켜기") { model.setDisabled(id, false) }
-                                .buttonStyle(.borderless)
+                        } label: {
+                            Text(AppName.of(id))
+                            Text(id)
                         }
                     }
                 }
+            }
+            Section {
+                Toggle(isOn: $model.showsSystemIndicator) {
+                    Text("macOS 입력 소스 표시 (커서 옆 한/A)")
+                    Text("키보드잇다가 입력 소스를 바꿀 때마다 macOS가 커서 옆에 한/A를 띄웁니다. 빠르게 여러 번 바뀌면 이 표시를 그리는 macOS 프로그램이 CPU를 계속 쓰며 멈추는 일이 있어(2026-10 확인) 꺼 두기를 권합니다. 켜 두는 동안 그 프로그램이 CPU를 계속 쓰면 키보드잇다가 다시 끄고 알려 드립니다.")
+                }
+            } header: {
+                Text("macOS 표시")
             }
             Section("입력 소스 전환") {
                 Picker("전환 방식", selection: $model.switchMethod) {
                     ForEach(SwitchMethod.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)
-                Button("상태 초기화 (⌃⌥⌘R)") { model.resetAll() }
-                Caption("일시정지는 ⌃⌥⌘P입니다.")
-                Button("처음 안내 다시 보기") { OnboardingWindow.open(model: model) }
             }
-            Section("개발용") {
-                Toggle("치는 단어와 판정·변환 결과를 모두 저장 (개발 기간에만)", isOn: $model.devTypingLog)
-                Caption("~/Library/Logs/keyboard-itda/typing-dev.jsonl 에 이 Mac에만 저장합니다. 비밀번호 칸·잠금 화면·원격·가상 머신 앱은 저장하지 않습니다. 정식 배포 전에 이 기능은 없어집니다.")
-                HStack {
-                    Button("기록 파일 지우기") { DevTypingLog.delete() }
-                    Button("변환 기록 폴더 열기") {
-                        try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(ConversionLog.folder)
+            Section("문제 해결") {
+                LabeledContent {
+                    Button("초기화") { model.resetAll() }
+                } label: {
+                    Text("상태 초기화")
+                    Text("단축키 ⌃⌥⌘R · 일시정지는 ⌃⌥⌘P")
+                }
+                LabeledContent {
+                    Button("다시 보기") { OnboardingWindow.open(model: model) }
+                } label: {
+                    Text("처음 안내")
+                    Text("입력 소스·권한 확인과 사용법")
+                }
+            }
+            Section("개발용 (정식 배포 전에 없어짐)") {
+                Toggle(isOn: $model.devTypingLog) {
+                    Text("치는 단어와 판정·변환 결과를 모두 저장")
+                    Text("~/Library/Logs/keyboard-itda/typing-dev.jsonl, 이 Mac에만. 비밀번호 칸·잠금 화면·원격·가상 머신 앱은 저장하지 않습니다.")
+                }
+                LabeledContent {
+                    HStack {
+                        Button("폴더 열기") {
+                            try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(ConversionLog.folder)
+                        }
+                        Button("입력 기록 지우기") { DevTypingLog.delete() }
                     }
+                } label: {
+                    Text("기록 파일")
                 }
             }
         }

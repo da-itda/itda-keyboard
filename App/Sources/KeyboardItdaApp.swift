@@ -41,6 +41,8 @@ enum Entry {
                         try? png.write(to: folder.appendingPathComponent("menu-\(state)\(dark ? "-dark" : "").png"))
                     }
                 }
+                AppModel.shared.showcase("normal")
+                SettingsWindow.renderTabs(model: AppModel.shared, to: folder)
                 for step in 0..<4 {
                     AppModel.shared.showcase(step == 2 ? "permission" : "normal")
                     let host = NSHostingView(rootView: OnboardingView(model: AppModel.shared, finish: {}, step: step)
