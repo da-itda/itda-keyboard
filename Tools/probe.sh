@@ -35,6 +35,13 @@ else
   open -a $app "$target"
 fi
 sleep 3
+if [[ $app == Ghostty ]]; then
+  # The new instance does not always take the focus from the person's own Ghostty window;
+  # bring that one process forward, by the pid whose command line names probe.command.
+  probe_pid=$(pgrep -nf "ghostty.*probe.command" || true)
+  [[ -n $probe_pid ]] && osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $probe_pid) to true" >/dev/null 2>&1
+  sleep 1
+fi
 # Going through the installed app teaches it words (the switch learns); keep the person's
 # own list and put it back afterwards, restarting the app so it reads it again.
 learned="$HOME/Library/Application Support/keyboard-itda/learned.json"
