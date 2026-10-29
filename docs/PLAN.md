@@ -210,6 +210,15 @@
 - 입력 소스 전환이 가끔 안 먹음(스위치 경로에서 재현, 다음 글자가 영문으로 입력됨). 재요청으로 보완했으나 근본 원인은 모름. 로그 `input source did not follow`로 빈도 관찰.
 - TextEdit 맞춤법 자동 수정이 되돌린 단어를 다시 바꿀 수 있음(`rkskek` → `risked`). 앱 동작이 아니라 TextEdit 설정 영역.
 
+### W 윈도우판 (로드맵 6, 2026-10-29 시작)
+결정(사용자 2026-10-29): Tailscale SSH로 실제 윈도우 PC(desktop-qb6mlre, `C:\Users\R\Documents\itda-keyboard`)에서 빌드·시험, 엔진은 C#으로 옮기고 언어팩은 Mac과 같은 파일을 씀. Mac에서 고치고 `tools/windows_pc.sh sync|build|test|ps|desktop`으로 PC에서 빌드·시험(형제 프로젝트 방식). PC 주소는 커밋 안 하는 `tools/windows_pc.env`.
+- [x] W0 준비: 도구 스크립트, `windows/KeyboardItda.slnx`(엔진 net10.0 · xUnit 테스트), .NET SDK 10.0.400·git 확인
+- [x] W1 엔진 이식(Swift 2,900줄 → C#): 키·한글 조합·단어 목록·키 모델(같은 log·exp 구현)·판정 규칙 전부·점수·세션·적응·언어팩 읽기. **같은 답 확인**: Mac 엔진이 쓴 대조 자료(`langpack parity`) — 단어 판정 20,000(앱·터미널·괄호 뒤)·치는 중 앞부분 판단 22,787·문장 3,000(5가지 습관 × 앱·터미널, 되돌아가 고치기까지) 모두 같음(점수 차이 1e-6 안). 테스트 8개
+- [ ] W2 윈도우 동작 시험판: 키 가로채기(저수준 키보드 훅), 한국어 입력기 한/영 모드 읽기·바꾸기(윈도우는 입력 소스가 둘이 아니라 한 입력기 안의 모드 — PC 설정도 한국어 Microsoft 입력기 하나뿐), 지우고 다시 쓰기(SendInput, 유니코드), 조합 중 글자 처리, 메모장·터미널에서 확인
+- [ ] W3 자동 변환·치는 중 바꾸기·스위치(오른쪽 ⌘ 대신 쓸 키 정하기), 화면 확인(UI Automation)
+- [ ] W4 트레이 앱(WPF, clipboard-itda와 같은 방식)·설정·온보딩, 시스템 입력 프로그램 부하 감시(TextInputHost·ctfmon)
+- [ ] W5 서명·설치·배포 — **사용자가 요청할 때만**
+
 ### M4 MVP 완성 (25%)
 - [ ] Tab 즉시 변환(조건부, 7장) + 대체 키
 - [ ] 변환 직후 Backspace 되돌리기 (스위치 되돌리기는 M3)
