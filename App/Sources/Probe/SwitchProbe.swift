@@ -119,8 +119,10 @@ enum SwitchProbe {
             let pipe = Pipe()
             task.standardOutput = pipe
             try? task.run()
+            // Read before waiting: ps fills the pipe and would wait on us as we wait on it.
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             task.waitUntilExit()
-            let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let text = String(data: data, encoding: .utf8) ?? ""
             guard let line = text.split(separator: "\n").first(where: { $0.hasSuffix("CursorUIViewService") }) else { return "없음" }
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
             return "pid \(parts[0]) CPU \(parts[1])% \((Int(parts[2]) ?? 0) / 1024)MB"
