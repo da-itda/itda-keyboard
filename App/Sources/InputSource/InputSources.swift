@@ -78,14 +78,51 @@ final class InputSources {
     var isKoreanEnabled: Bool { Self.source(id: Self.koreanID) != nil }
     var isEnglishEnabled: Bool { englishID != nil }
 
-    private static func source(id: String) -> TISInputSource? {
+    /// The keyboard input sources the person has on (the Input menu's list): identifier
+    /// and name, for onboarding to say what keyboard-itda can work with.
+    nonisolated static func enabledKeyboardSources() -> [(id: String, name: String)] {
+        let filter = [kTISPropertyInputSourceCategory: kTISCategoryKeyboardInputSource] as CFDictionary
+        guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource]
+        else { return [] }
+        return list.compactMap { source in
+            guard let selectable = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelectCapable),
+                  Unmanaged<CFBoolean>.fromOpaque(selectable).takeUnretainedValue() == kCFBooleanTrue,
+                  let id = property(source, kTISPropertyInputSourceID)
+            else { return nil }
+            return (id, property(source, kTISPropertyLocalizedName) ?? id)
+        }
+    }
+
+    /// What onboarding says about the input sources on: the pair keyboard-itda needs, and
+    /// Korean input methods it does not read (three-set layouts, third-party ones such as
+    /// Gureum), which would be judged as if they were two-set.
+    struct Check {
+        var hasTwoSetKorean = false
+        var hasEnglish = false
+        var unsupportedKorean: [String] = []
+    }
+
+    nonisolated static func check() -> Check {
+        var result = Check()
+        for (id, name) in enabledKeyboardSources() {
+            if id == koreanID { result.hasTwoSetKorean = true; continue }
+            if englishIDs.contains(id) { result.hasEnglish = true; continue }
+            let lower = id.lowercased()
+            if lower.contains("korean") || lower.contains("hangul") || lower.contains("gureum") {
+                result.unsupportedKorean.append(name)
+            }
+        }
+        return result
+    }
+
+    nonisolated private static func source(id: String) -> TISInputSource? {
         let filter = [kTISPropertyInputSourceID: id] as CFDictionary
         guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource]
         else { return nil }
         return list.first
     }
 
-    private static func property(_ source: TISInputSource, _ key: CFString) -> String? {
+    nonisolated private static func property(_ source: TISInputSource, _ key: CFString) -> String? {
         guard let pointer = TISGetInputSourceProperty(source, key) else { return nil }
         return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
     }

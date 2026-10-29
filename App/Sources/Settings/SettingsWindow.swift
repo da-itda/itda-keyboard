@@ -189,6 +189,7 @@ private struct AdvancedSettings: View {
                 Toggle("바꾸기 전에 화면 글자 확인", isOn: $model.checkScreen)
                 Button("상태 초기화 (⌃⌥⌘R)") { model.resetAll() }
                 Caption("일시정지는 ⌃⌥⌘P입니다.")
+                Button("처음 안내 다시 보기") { OnboardingWindow.open(model: model) }
             }
             Section("개발용") {
                 Toggle("치는 단어와 판정·변환 결과를 모두 저장 (개발 기간에만)", isOn: $model.devTypingLog)

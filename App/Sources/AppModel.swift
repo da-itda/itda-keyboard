@@ -272,6 +272,7 @@ final class AppModel: ObservableObject {
         refreshPermissions()
         if !accessibility || !inputMonitoring { Permissions.request() }
         startTapWhenAllowed()
+        if !OnboardingWindow.isDone { OnboardingWindow.open(model: self) }
     }
 
     /// Whether the session's screen is locked now (at launch; notifications after that).

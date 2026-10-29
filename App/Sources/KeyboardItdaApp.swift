@@ -41,6 +41,19 @@ enum Entry {
                         try? png.write(to: folder.appendingPathComponent("menu-\(state)\(dark ? "-dark" : "").png"))
                     }
                 }
+                for step in 0..<4 {
+                    AppModel.shared.showcase(step == 2 ? "permission" : "normal")
+                    let host = NSHostingView(rootView: OnboardingView(model: AppModel.shared, finish: {}, step: step)
+                        .background(Color(nsColor: .windowBackgroundColor)))
+                    host.frame = CGRect(origin: .zero, size: host.fittingSize)
+                    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                    window.contentView = host
+                    host.layoutSubtreeIfNeeded()
+                    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?
+                        .write(to: folder.appendingPathComponent("onboarding-\(step + 1).png"))
+                }
             }
             return
         }
@@ -69,7 +82,20 @@ struct KeyboardItdaApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// SIGTERM (pkill, logout, an installer replacing the app) ends the app without
+    /// applicationWillTerminate; caught here so the input source and the person's own 한/A
+    /// setting are put back all the same. SIGKILL cannot be caught.
+    private var termination: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated { AppModel.shared.stop() }
+            exit(0)
+        }
+        source.resume()
+        termination = source
         MainActor.assumeIsolated { AppModel.shared.start() }
     }
 
