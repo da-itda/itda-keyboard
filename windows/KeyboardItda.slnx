@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/KeyboardItda.Engine/KeyboardItda.Engine.csproj" />
     <Project Path="src/KeyboardItda.Platform/KeyboardItda.Platform.csproj" />
+    <Project Path="src/KeyboardItda.App/KeyboardItda.App.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/KeyboardItda.Engine.Tests/KeyboardItda.Engine.Tests.csproj" />

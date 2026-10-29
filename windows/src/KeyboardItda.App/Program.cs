@@ -1,0 +1,135 @@
+using System.Drawing;
+using System.Text.Json;
+using System.Windows.Forms;
+using KeyboardItda.Engine;
+using KeyboardItda.Platform;
+
+namespace KeyboardItda.App;
+
+/// <summary>
+/// The tray icon and its menu over the Typist: automatic conversion on or off, pause, the
+/// learned words, start with Windows, quit. What it learns and its log stay in
+/// %LOCALAPPDATA%\KeyboardItda.
+/// </summary>
+internal static class Program
+{
+    private static readonly string Folder = System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeyboardItda");
+    private static string LearnedFile => System.IO.Path.Combine(Folder, "learned.json");
+    private static string SettingsFile => System.IO.Path.Combine(Folder, "settings.json");
+    private static string LogFile => System.IO.Path.Combine(Folder, "log.txt");
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    private sealed class Settings
+    {
+        public bool Automatic { get; set; } = true;
+        public bool HanjaKeyIsSwitch { get; set; } = true;
+    }
+
+    [STAThread]
+    private static void Main()
+    {
+        using var single = new Mutex(true, @"Local\KeyboardItda", out var first);
+        if (!first) return;
+        System.IO.Directory.CreateDirectory(Folder);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        var settings = Read<Settings>(SettingsFile) ?? new Settings();
+        var decider = LanguagePack.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "LangPacks", "ko-en"));
+        using var typist = new Typist(decider) { Automatic = settings.Automatic, HanjaKeyIsSwitch = settings.HanjaKeyIsSwitch, LogWords = true };
+        if (Read<Dictionary<string, InputMode>>(LearnedFile) is { } learned) typist.Learn(learned);
+        typist.LearnedChanged += words => Write(LearnedFile, words);
+        var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
+        typist.Logged += line => { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };
+        log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 시작");
+
+        using var icon = new NotifyIcon { Icon = MakeIcon(paused: false), Visible = true, Text = "키보드잇다" };
+        var menu = new ContextMenuStrip();
+        var title = new ToolStripMenuItem("키보드잇다") { Enabled = false };
+        var automatic = new ToolStripMenuItem("자동 변환") { Checked = settings.Automatic, CheckOnClick = true };
+        var pause = new ToolStripMenuItem("일시정지") { CheckOnClick = true };
+        var hanja = new ToolStripMenuItem("한자 키도 스위치로") { Checked = settings.HanjaKeyIsSwitch, CheckOnClick = true };
+        var help = new ToolStripMenuItem("스위치: 오른쪽 Ctrl을 혼자 눌렀다 떼기") { Enabled = false };
+        var words = new ToolStripMenuItem();
+        var forget = new ToolStripMenuItem("학습한 단어 지우기");
+        var startup = new ToolStripMenuItem("윈도우 시작 때 켜기") { Checked = StartsWithWindows(), CheckOnClick = true };
+        var openLog = new ToolStripMenuItem("기록 폴더 열기");
+        var quit = new ToolStripMenuItem("종료");
+        menu.Items.AddRange([title, new ToolStripSeparator(), automatic, pause, new ToolStripSeparator(), help, hanja,
+                             new ToolStripSeparator(), words, forget, new ToolStripSeparator(), startup, openLog, quit]);
+        icon.ContextMenuStrip = menu;
+
+        void Refresh()
+        {
+            words.Text = $"학습한 단어 {typist.LearnedCount}개";
+            words.Enabled = false;
+            icon.Icon = MakeIcon(typist.Paused);
+            icon.Text = typist.Paused ? "키보드잇다 — 일시정지" : settings.Automatic ? "키보드잇다 — 자동 변환" : "키보드잇다 — 스위치만";
+        }
+        void Save() => Write(SettingsFile, settings);
+        menu.Opening += (_, _) => Refresh();
+        automatic.CheckedChanged += (_, _) => { settings.Automatic = typist.Automatic = automatic.Checked; Save(); Refresh(); };
+        pause.CheckedChanged += (_, _) => { typist.Paused = pause.Checked; Refresh(); };
+        hanja.CheckedChanged += (_, _) => { settings.HanjaKeyIsSwitch = typist.HanjaKeyIsSwitch = hanja.Checked; Save(); };
+        forget.Click += (_, _) =>
+        {
+            if (MessageBox.Show("학습한 단어를 모두 지울까요?", "키보드잇다", MessageBoxButtons.OKCancel) == DialogResult.OK) typist.ForgetLearned();
+        };
+        startup.CheckedChanged += (_, _) => SetStartsWithWindows(startup.Checked);
+        openLog.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", Folder);
+        quit.Click += (_, _) => Application.Exit();
+        // A click on the icon pauses or resumes.
+        icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) pause.Checked = !pause.Checked; };
+        Refresh();
+        icon.ShowBalloonTip(3000, "키보드잇다", "켜졌습니다. 잘못된 모드로 친 단어를 고쳐 줍니다. 스위치는 오른쪽 Ctrl.", ToolTipIcon.None);
+
+        Application.Run();
+        icon.Visible = false;
+        log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 종료");
+        log.Dispose();
+    }
+
+    /// <summary>"잇" on a round mark: blue when on, grey when paused.</summary>
+    private static Icon MakeIcon(bool paused)
+    {
+        using var bitmap = new Bitmap(32, 32);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var fill = new SolidBrush(paused ? Color.FromArgb(140, 140, 140) : Color.FromArgb(37, 99, 235));
+            graphics.FillEllipse(fill, 1, 1, 30, 30);
+            using var font = new Font("Malgun Gothic", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            graphics.DrawString("잇", font, Brushes.White, new RectangleF(0, 1, 32, 32), format);
+        }
+        return Icon.FromHandle(bitmap.GetHicon());
+    }
+
+    private static T? Read<T>(string path)
+    {
+        try { return System.IO.File.Exists(path) ? JsonSerializer.Deserialize<T>(System.IO.File.ReadAllText(path)) : default; }
+        catch (JsonException) { return default; }
+    }
+
+    private static void Write<T>(string path, T value)
+    {
+        var temporary = path + ".tmp";
+        System.IO.File.WriteAllText(temporary, JsonSerializer.Serialize(value));
+        System.IO.File.Move(temporary, path, overwrite: true);
+    }
+
+    private static bool StartsWithWindows()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue("KeyboardItda") is string;
+    }
+
+    private static void SetStartsWithWindows(bool on)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
+        if (on) key.SetValue("KeyboardItda", $"\"{Environment.ProcessPath}\"");
+        else key.DeleteValue("KeyboardItda", throwOnMissingValue: false);
+    }
+}

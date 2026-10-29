@@ -1,0 +1,452 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using KeyboardItda.Engine;
+
+namespace KeyboardItda.Platform;
+
+/// <summary>
+/// keyboard-itda on Windows without its window: follows the keys (the Mac's KeyMonitor),
+/// hands them to the TypingSession and carries out what it decides (the Mac's AppModel and
+/// Converter). The session and the holding of keys live under one lock, touched by the hook
+/// thread for each key (it must answer at once) and by the worker thread, which does all
+/// that takes time: reading the screen, posting keys, asking the IME.
+/// </summary>
+public sealed class Typist : IDisposable
+{
+    private readonly object gate = new();
+    private readonly TypingSession session;
+    private readonly KeyboardHook hook;
+    private readonly BlockingCollection<Action> jobs = new();
+    private readonly Thread worker;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private double Now => clock.Elapsed.TotalSeconds;
+
+    // The app in front, as the hook knows it.
+    private nint frontWindow;
+    private bool terminal;
+    private bool password;
+    /// <summary>The Korean IME's mode in the focused window: read when the focus moves, followed
+    /// through the 한/영 key and the app's own switches. Null when it is not the Korean IME.</summary>
+    private InputMode? mode;
+    private readonly HashSet<uint> down = [];
+
+    // Keys held while a word is replaced (the Mac's KeyMonitor.hold).
+    private readonly List<(KeyboardHook.KeyEvent Key, nint Tag)> held = [];
+    private double? holdingSince;
+    private int outstanding;
+    private double? releasedAt;
+    /// <summary>Held keys are let go after this long whatever happens (spec 6.2: 200 ms limit).</summary>
+    private const double HoldLimit = 0.3;
+
+    // The switch: right Ctrl, or the 한자 key, pressed and let go on its own within half a second.
+    private double? switchDownAt;
+    private bool keyWithSwitch;
+
+    public bool Paused { get; set; }
+
+    /// <summary>Converts words on its own; off, only the switch does.</summary>
+    public bool Automatic
+    {
+        get { lock (gate) return session.Automatic; }
+        set { lock (gate) session.Automatic = value; }
+    }
+    /// <summary>How long the app gets to take the switch to English (and close the open
+    /// syllable) before Backspace reaches it.</summary>
+    public int CommitWaitMs { get; set; } = 20;
+    public bool CheckScreen { get; set; } = true;
+    /// <summary>The 한자 key is the switch too (it is where right Ctrl is on Korean keyboards);
+    /// then it no longer opens the Hanja list.</summary>
+    public bool HanjaKeyIsSwitch { get; set; } = true;
+
+    /// <summary>What happened, for the development log and tests (no typed text unless asked).</summary>
+    public event Action<string>? Logged;
+    /// <summary>The learned words changed (the switch taught one, or one was forgotten): save them.</summary>
+    public event Action<IReadOnlyDictionary<string, InputMode>>? LearnedChanged;
+    /// <summary>Logs the keys of each word judged (development builds, as the Mac's DevTypingLog).</summary>
+    public bool LogWords { get; set; }
+
+    /// <summary>The words learned before, as saved.</summary>
+    public void Learn(IReadOnlyDictionary<string, InputMode> words)
+    {
+        lock (gate) foreach (var (keys, meant) in words) session.Learned[keys] = meant;
+    }
+
+    public int LearnedCount { get { lock (gate) return session.Learned.Count; } }
+
+    public void ForgetLearned()
+    {
+        Dictionary<string, InputMode> copy;
+        lock (gate) { session.Learned.Clear(); copy = new(session.Learned); }
+        LearnedChanged?.Invoke(copy);
+    }
+    /// <summary>Logs the screen around each conversion too (has typed text: tests only).</summary>
+    public bool Verbose { get; set; }
+    public int Conversions { get; private set; }
+
+    public Typist(Decider decider)
+    {
+        session = new TypingSession(decider);
+        worker = new Thread(Work) { IsBackground = true, Name = "Typist" };
+        worker.Start();
+        hook = KeyboardHook.Start(OnKey);
+        hook.MouseDown = OnMouseDown;
+        hook.FocusChanged = () => jobs.Add(RefreshFront);
+        jobs.Add(RefreshFront);
+    }
+
+    private void Log(string line) => Logged?.Invoke(line);
+
+    private void Work()
+    {
+        foreach (var job in jobs.GetConsumingEnumerable())
+        {
+            try { job(); }
+            catch (Exception exception) { Log($"오류: {exception}"); }
+        }
+    }
+
+    /// <summary>Waits until every job so far has run (for tests).</summary>
+    public void Settle()
+    {
+        using var done = new ManualResetEventSlim();
+        jobs.Add(done.Set);
+        done.Wait(2000);
+    }
+
+    /// <summary>Starts over: no word, nothing learned (for tests, between sentences).</summary>
+    public void Reset()
+    {
+        lock (gate)
+        {
+            session.ContextLost();
+            session.Learned.Clear();
+        }
+        jobs.Add(RefreshFront);
+        Settle();
+    }
+
+    // MARK: The front app
+
+    private void RefreshFront()
+    {
+        var app = FrontApp.Read();
+        var target = KoreanIme.Front();
+        var state = KoreanIme.IsKorean(target) ? KoreanIme.Read(target) : null;
+        var isPassword = FrontApp.FocusIsPassword();
+        lock (gate)
+        {
+            if (app.Window != frontWindow) session.ContextLost();
+            frontWindow = app.Window;
+            terminal = app.Terminal;
+            password = isPassword;
+            mode = state is { } known ? known.Hangul ? InputMode.Korean : InputMode.English : null;
+        }
+    }
+
+    /// <summary>The mode, read again a moment after the 한/영 key (the IME takes it in its turn).</summary>
+    private void ConfirmMode()
+    {
+        Thread.Sleep(80);
+        var target = KoreanIme.Front();
+        if (!KoreanIme.IsKorean(target) || KoreanIme.Read(target) is not { } state) return;
+        lock (gate)
+        {
+            if (holdingSince is null && outstanding == 0) mode = state.Hangul ? InputMode.Korean : InputMode.English;
+        }
+    }
+
+    // MARK: Keys (hook thread)
+
+    private bool OnKey(in KeyboardHook.KeyEvent key)
+    {
+        // The app's own Backspaces, text and switches.
+        if (key.Extra == InputPoster.Tag) return false;
+        lock (gate)
+        {
+            if (UsKeys.IsModifier(key.VirtualKey))
+            {
+                if (key.Down) down.Add(key.VirtualKey);
+                else down.Remove(key.VirtualKey);
+            }
+            if (Hold(key)) return true;
+            if (key.Extra == InputPoster.ReleasedBoundaryTag) return false;
+            var now = Now;
+
+            if (!key.Down)
+            {
+                if (IsSwitchKey(key.VirtualKey)) return SwitchReleased(key.VirtualKey, now);
+                return false;
+            }
+            if (IsSwitchKey(key.VirtualKey))
+            {
+                if (switchDownAt is null) { switchDownAt = now; keyWithSwitch = false; }
+                return key.VirtualKey == UsKeys.Hanja;
+            }
+            if (switchDownAt is not null) keyWithSwitch = true;
+
+            var window = Native.GetForegroundWindow();
+            if (window != frontWindow)
+            {
+                // The focus event is on its way; until then, what the class says.
+                session.ContextLost();
+                frontWindow = window;
+                terminal = FrontApp.LooksLikeTerminal(window);
+                jobs.Add(RefreshFront);
+            }
+
+            if (key.VirtualKey == InputPoster.Hangul)
+            {
+                var previous = mode;
+                if (mode is { } current) mode = current == InputMode.Korean ? InputMode.English : InputMode.Korean;
+                jobs.Add(ConfirmMode);
+                CarryOut(session.SourceSwitched(previous));
+                return false;
+            }
+            if (UsKeys.IsModifier(key.VirtualKey)) return false;
+
+            var shift = down.Contains(UsKeys.LeftShift) || down.Contains(UsKeys.RightShift) || down.Contains(UsKeys.Shift);
+            var shortcut = down.Overlaps([UsKeys.Control, UsKeys.LeftControl, UsKeys.RightControl, UsKeys.Alt, UsKeys.LeftAlt,
+                                          UsKeys.RightAlt, UsKeys.LeftWindows, UsKeys.RightWindows]);
+            var capsLock = (Native.GetKeyState(UsKeys.CapsLock) & 1) != 0;
+            if (Paused || password || shortcut || capsLock)
+            {
+                session.ContextLost();
+                return false;
+            }
+
+            var sessionKey = UsKeys.Key(key.VirtualKey, shift);
+            var effects = session.KeyPressed(sessionKey, mode, terminal, now);
+            if (Verbose) Log($"  키 {sessionKey.Kind} {sessionKey.Character} 모드 {mode} {key.Extra:X}");
+            var holdsAfter = effects.Conversion is not null;
+            var heldWithIt = false;
+            // The word is fixed before the key that ended it reaches the app.
+            if (sessionKey.EndsWord is { } ending && effects.Conversion?.Before(ending) is { } withIt)
+            {
+                effects.Conversion = withIt;
+                heldWithIt = true;
+            }
+            if (sessionKey.Kind == TypingSession.KeyKind.Reset) jobs.Add(RefreshFront);  // Tab may move to another field
+            CarryOut(effects);
+            if (!holdsAfter) return false;
+            holdingSince = now;
+            if (!heldWithIt) return false;
+            // First of the held keys: keys that overtook a released one wait behind it.
+            held.Insert(0, (key, InputPoster.ReleasedBoundaryTag));
+            return true;
+        }
+    }
+
+    private bool IsSwitchKey(uint virtualKey) =>
+        virtualKey == UsKeys.RightControl || (HanjaKeyIsSwitch && virtualKey == UsKeys.Hanja);
+
+    private bool SwitchReleased(uint virtualKey, double now)
+    {
+        if (switchDownAt is { } at)
+        {
+            switchDownAt = null;
+            if (!keyWithSwitch && now - at < 0.5 && !Paused && !password) jobs.Add(() => SwitchPressed(now));
+        }
+        return virtualKey == UsKeys.Hanja;
+    }
+
+    private void OnMouseDown()
+    {
+        lock (gate)
+        {
+            if (switchDownAt is not null) keyWithSwitch = true;
+            // A click does not move a terminal's cursor, so the word before it is still there.
+            if (!terminal) session.ContextLost();
+        }
+    }
+
+    /// <summary>Holds the key while a replacement runs, or while held keys it overtook are still
+    /// on their way back; false when it goes on. Under the lock.</summary>
+    private bool Hold(in KeyboardHook.KeyEvent key)
+    {
+        var now = Now;
+        if (key.Extra is InputPoster.ReleasedTag or InputPoster.ReleasedBoundaryTag)
+        {
+            outstanding = Math.Max(0, outstanding - 1);
+            // Back in its turn: on it goes, and the keys that overtook it follow once the last
+            // is back. A replacement started meanwhile holds it again.
+            if (holdingSince is null)
+            {
+                if (outstanding == 0) ReleaseHeld();
+                return false;
+            }
+        }
+        else if (holdingSince is null && outstanding > 0 && releasedAt is { } at && now - at > HoldLimit)
+        {
+            Log("보낸 키가 제때 돌아오지 않음");
+            outstanding = 0;
+        }
+        if (holdingSince is null && outstanding == 0 && held.Count == 0) return false;
+        held.Add((key, key.Extra == InputPoster.ReleasedBoundaryTag ? InputPoster.ReleasedBoundaryTag : InputPoster.ReleasedTag));
+        if (holdingSince is { } since && now - since > HoldLimit)
+        {
+            Log("시간 제한으로 붙잡은 키를 보냄");
+            ReleaseHeld();
+        }
+        else if (holdingSince is null && outstanding == 0)
+        {
+            ReleaseHeld();
+        }
+        return true;
+    }
+
+    /// <summary>Sends the keys held during a replacement, in the order they were typed; they come
+    /// back through the hook as the person's. Under the lock; posted from the worker, never
+    /// from inside the hook.</summary>
+    private void ReleaseHeld()
+    {
+        holdingSince = null;
+        if (held.Count == 0) return;
+        var keys = held.ToList();
+        held.Clear();
+        outstanding += keys.Count;
+        releasedAt = Now;
+        jobs.Add(() => InputPoster.Replay(keys));
+    }
+
+    // MARK: Effects and conversions (worker)
+
+    /// <summary>Under the lock.</summary>
+    private void CarryOut(TypingSession.Effects effects)
+    {
+        foreach (var keys in effects.Forgotten) session.Learned.Remove(keys);
+        foreach (var (keys, meant) in effects.Learned) session.Learned[keys] = meant;
+        if (effects.Forgotten.Count > 0 || effects.Learned.Count > 0)
+        {
+            var copy = new Dictionary<string, InputMode>(session.Learned);
+            jobs.Add(() => LearnedChanged?.Invoke(copy));
+        }
+        if (effects.Note is { } note)
+            Log($"단어 {(note.Screen == InputMode.Korean ? "한" : "영")} {note.Reason} {note.Margin:F2}{(note.Converted ? " → 변환" : "")}{(Verbose || LogWords ? $" {note.Word}" : "")}");
+        if (effects.Conversion is { } conversion) jobs.Add(() => Convert(conversion));
+    }
+
+    private void SwitchPressed(double at)
+    {
+        var inTerminal = terminal;
+        // The screen is read here, on the worker, before the lock: the session asks for it only
+        // when it has no word of its own, but it may not be asked from inside the lock.
+        var text = inTerminal ? null : FocusText.Read(40);
+        if (text is { } read) text = new FocusText.Around(WindowsHangul.Spread(read.Before), WindowsHangul.Spread(read.After));
+        lock (gate)
+        {
+            var effects = session.SwitchPressed(at, inTerminal, () => text is { } t ? (t.Before, t.After) : null);
+            Log($"스위치 {effects.Conversion?.Kind.ToString() ?? "-"}");
+            CarryOut(effects);
+        }
+    }
+
+    private static bool Shows(string screen, string expected, InputMode typedIn) =>
+        screen.EndsWith(expected, StringComparison.Ordinal)
+        || (typedIn == InputMode.English && screen.EndsWith(expected, StringComparison.OrdinalIgnoreCase));
+
+    private void Convert(TypingSession.Conversion conversion)
+    {
+        bool inTerminal;
+        InputMode? current;
+        lock (gate) { inTerminal = terminal; current = mode; }
+        var holds = conversion.Kind is TypingSession.Kind.Automatic or TypingSession.Kind.WhileTyping;
+        var replacedDone = false;
+        void Replaced()
+        {
+            if (replacedDone || !holds) return;
+            replacedDone = true;
+            lock (gate)
+            {
+                if (conversion.Kind == TypingSession.Kind.Automatic) session.DropWord();
+                ReleaseHeld();
+            }
+        }
+        void Finish(TypingSession.Choice? chosen, string result)
+        {
+            Replaced();
+            Log($"변환 {conversion.Kind} {result}{(chosen is null ? "" : $" ⌫{chosen.Plan.DeleteCount} +{chosen.Plan.Insert.Length}")}");
+            lock (gate) CarryOut(session.Finished(conversion, chosen));
+        }
+
+        if (conversion.Choices.Count == 0) { Finish(null, "바꿀 것 없음"); return; }
+        // Korean on screen as this IME shows it (ㄴㅈ is ㄵ here); the session gets back the
+        // choice it made.
+        ReplacementPlan PlanOf(TypingSession.Choice c) => c.Screen == InputMode.Korean ? WindowsHangul.OnScreen(c.Plan) : c.Plan;
+
+        // Which reading is on screen tells the mode the word was typed in. A syllable being
+        // composed counts as on screen (UI Automation shows it in TSF and IMM32 fields).
+        TypingSession.Choice? choice = null;
+        if (CheckScreen && !inTerminal)
+        {
+            var longest = conversion.Choices.Max(c => PlanOf(c).ExpectedOnScreen.Length);
+            var readable = false;
+            // The key that ended or switched the word may still be on its way: Notepad took more
+            // than the Mac's 40ms now and then (swift typed in Korean mode, 1 in 200).
+            foreach (var wait in new[] { 0, 10, 10, 20, 40, 60 })
+            {
+                if (wait > 0) Thread.Sleep(wait);
+                if (FocusText.Read(longest + 2) is not { } around) break;
+                readable = true;
+                if (Verbose) Log($"  화면 \"{around.Before}\" 기대 {string.Join(" / ", conversion.Choices.Select(c => $"\"{PlanOf(c).ExpectedOnScreen}\"→\"{c.Plan.Insert}\""))}");
+                choice = conversion.Choices.FirstOrDefault(c => Shows(around.Before, PlanOf(c).ExpectedOnScreen, c.Screen));
+                if (choice is not null) break;
+            }
+            if (readable && choice is null) { Finish(null, "화면이 다름"); return; }
+        }
+        if (choice is null)
+        {
+            if (conversion.KnownScreen && conversion.Choices.Count == 1)
+            {
+                choice = conversion.Choices[0];
+                // The letter that asked for it is still on its way; switched first, it would come
+                // out in the other mode.
+                if (conversion.Kind == TypingSession.Kind.WhileTyping) Thread.Sleep(30);
+            }
+            else
+            {
+                choice = conversion.Choices.FirstOrDefault(c => c.Screen == current);
+                if (choice is null) { Finish(null, current is null ? "입력기 모름" : "바꿀 것 없음"); return; }
+            }
+        }
+
+        var plan = PlanOf(choice);
+        var target = KoreanIme.Front();
+        // Korean on screen: to English first, which also closes the syllable being composed, so
+        // text lands after it and Backspace takes whole characters (W2: IMM32 fields put text
+        // before an open syllable).
+        if (choice.Screen == InputMode.Korean)
+        {
+            KoreanIme.Switch(target, hangul: false);
+            Thread.Sleep(CommitWaitMs);
+        }
+        InputPoster.Backspaces(plan.DeleteCount);
+        InputPoster.Text(plan.Insert);
+        if (plan.Target == InputMode.Korean)
+        {
+            KoreanIme.Switch(target, hangul: true);
+            // Keys held meanwhile go out once the app has taken the switch: at once, Chrome
+            // dropped the first of them (보낼게요 came out ㅗ낼게요). The Mac waits the same.
+            Thread.Sleep(15);
+        }
+        else if (choice.Screen == InputMode.Korean || current == InputMode.Korean) KoreanIme.Switch(target, hangul: false);
+        lock (gate) mode = plan.Target;
+        Conversions++;
+        if (conversion.ComposeKeys.Length > 0)
+        {
+            // A word switched while typed: its last syllable as keys, for the IME to compose and
+            // the next keys to join.
+            Thread.Sleep(15);
+            InputPoster.Typed(conversion.ComposeKeys);
+        }
+        if (Verbose) { Thread.Sleep(60); Log($"  뒤 화면 \"{FocusText.Read(12)?.Before}\" 모드 {KoreanIme.Read(KoreanIme.Front())?.Hangul}"); }
+        Finish(choice, "완료");
+    }
+
+    public void Dispose()
+    {
+        hook.Dispose();
+        jobs.CompleteAdding();
+        worker.Join(1000);
+        jobs.Dispose();
+    }
+}

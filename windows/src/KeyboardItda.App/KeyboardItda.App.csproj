@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- keyboard-itda for Windows: a tray icon over the Typist. The first version to use for
+       real (2026-10-29); settings, onboarding and the preview label come in W4. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>KeyboardItda.App</RootNamespace>
+    <AssemblyName>KeyboardItda</AssemblyName>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KeyboardItda.Platform\KeyboardItda.Platform.csproj" />
+    <None Include="..\..\..\LangPacks\ko-en\**" LinkBase="LangPacks\ko-en" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

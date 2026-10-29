@@ -19,18 +19,35 @@ internal static class Program
     [STAThread]
     private static int Main(string[] arguments)
     {
-        var pacing = arguments.Contains("--pace");
-        arguments = [.. arguments.Where(a => !a.StartsWith("--", StringComparison.Ordinal))];
+        // Field names, then options: --pace, --type <folder with LangPacks and windows/tests>
+        // (sentences typed end to end through the app), --count n, --only <text>, --repeat n, --commit ms.
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fieldNames = new List<string>();
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            if (arguments[index] is "--pace" or "--switch" or "--clusters") options[arguments[index]] = "";
+            else if (arguments[index].StartsWith("--", StringComparison.Ordinal)) options[arguments[index]] = arguments[++index];
+            else fieldNames.Add(arguments[index]);
+        }
+        int? Number(string name) => options.TryGetValue(name, out var text) ? int.Parse(text, System.Globalization.CultureInfo.InvariantCulture) : null;
+        var pacing = options.ContainsKey("--pace");
+        var typeRoot = options.GetValueOrDefault("--type");
+        var typeCount = Number("--count") ?? 12;
+        Sentences.Only = options.GetValueOrDefault("--only");
+        Sentences.Repeat = Number("--repeat") ?? 1;
+        Sentences.CommitWait = Number("--commit");
+        arguments = [.. fieldNames];
         var names = arguments.Length > 0 ? arguments : ["wpf", "edit", "notepad", "console", "terminal"];
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.WriteLine($"세션 {Process.GetCurrentProcess().SessionId}, 앞 창 {Describe(KoreanIme.Front())}");
 
-        using var hook = KeyboardHook.Start((in KeyboardHook.KeyEvent key) =>
+        // With --type the app's own hook (Typist) is the one; there is one per process.
+        using var hook = typeRoot is not null ? null : KeyboardHook.Start((in KeyboardHook.KeyEvent key) =>
         {
             Seen.Enqueue(key);
             return key.VirtualKey == holdKey;
         });
-        Console.WriteLine("통과  키 가로채기 켜짐 (WH_KEYBOARD_LL)");
+        if (hook is not null) Console.WriteLine("통과  키 가로채기 켜짐 (WH_KEYBOARD_LL)");
 
         foreach (var name in names)
         {
@@ -42,13 +59,33 @@ internal static class Program
                                           path => { System.IO.File.WriteAllText(path, ""); Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true }); }),
                 "console" => new AppField("콘솔(conhost)", "ConsoleWindowClass", null, lines: true,
                                           _ => Process.Start(new ProcessStartInfo("conhost.exe", "cmd.exe /k prompt $G") { UseShellExecute = true })),
+                // A profile of its own, so nothing of the person's Chrome is touched.
+                // A page with a text box, in a profile of its own so nothing of the person's
+                // Chrome is touched. Started through the shell: Chrome must not inherit this
+                // program's output (it outlives it and kept the run from ending).
+                "chrome" => new AppField("크롬 글상자", "Chrome_WidgetWin_1", null, lines: false, _ =>
+                {
+                    var temp = System.IO.Path.GetTempPath();
+                    var page = System.IO.Path.Combine(temp, "kbitda-textarea.html");
+                    System.IO.File.WriteAllText(page, "<!doctype html><meta charset=utf-8><title>kbitda</title><textarea autofocus style='width:90%;height:200px'></textarea>");
+                    Process.Start(new ProcessStartInfo(@"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                        $"--user-data-dir=\"{System.IO.Path.Combine(temp, "kbitda-chrome")}\" --no-first-run --no-default-browser-check --new-window \"{page}\"")
+                        { UseShellExecute = true });
+                }),
                 "terminal" => new AppField("Windows 터미널", "CASCADIA_HOSTING_WINDOW_CLASS", null, lines: true,
                                            _ => Process.Start(new ProcessStartInfo("wt.exe", "-w new cmd.exe /k prompt $G") { UseShellExecute = true })),
                 _ => throw new ArgumentException(name),
             };
             Console.WriteLine();
             Console.WriteLine($"== {field.Name} ==");
-            try { if (pacing) Pace(field); else Run(field); }
+            try
+            {
+                if (options.ContainsKey("--clusters")) Clusters(field);
+                else if (typeRoot is not null && options.ContainsKey("--switch")) Switching.Run(field, typeRoot);
+                else if (typeRoot is not null) Sentences.Run(field, typeRoot, typeCount);
+                else if (pacing) Pace(field);
+                else Run(field);
+            }
             catch (FocusLost lost) { Fail("중단", lost.Message); }
             catch (Exception exception) { Fail("예외", exception.ToString()); }
             finally { ownWindow = 0; InputPoster.Before = null; field.Close(); }
@@ -58,10 +95,10 @@ internal static class Program
         return failures == 0 ? 0 : 1;
     }
 
-    private static string Describe(KoreanIme.Target target) =>
+    internal static string Describe(KoreanIme.Target target) =>
         $"\"{target.Title}\" ({target.Class}, 언어 {target.Language:X4})";
 
-    private static void Check(string what, bool ok, string detail)
+    internal static void Check(string what, bool ok, string detail)
     {
         if (!ok) failures++;
         Console.WriteLine($"{(ok ? "통과" : "실패")}  {what}: {detail}");
@@ -77,9 +114,9 @@ internal static class Program
         else Note(what, $"{detail} (조합 중 글자는 화면 읽기에 안 보임)");
     }
 
-    private static void Note(string what, string detail) => Console.WriteLine($"관찰  {what}: {detail}");
+    internal static void Note(string what, string detail) => Console.WriteLine($"관찰  {what}: {detail}");
 
-    private static void Settle() => Thread.Sleep(250);
+    internal static void Settle() => Thread.Sleep(250);
 
     private static bool Eventually(Func<bool> condition)
     {
@@ -91,7 +128,7 @@ internal static class Program
         return condition();
     }
 
-    private static string Show(string? text) => text is null ? "(없음)" : $"\"{text.Replace("\r", "\\r").Replace("\n", "\\n")}\"";
+    internal static string Show(string? text) => text is null ? "(없음)" : $"\"{text.Replace("\r", "\\r").Replace("\n", "\\n")}\"";
 
     private static string Mode()
     {
@@ -100,13 +137,13 @@ internal static class Program
     }
 
     /// <summary>Set while a field is tested: keys are posted only while its window is in front.</summary>
-    private static nint ownWindow;
+    internal static nint ownWindow;
 
     private sealed class FocusLost(string front) : Exception($"다른 창이 앞으로 와서 멈춤: {front}");
 
     /// <summary>Runs before every posted key: something else in front (a person, another
     /// program) means the keys would go there, so the run stops.</summary>
-    private static void Guard()
+    internal static void Guard()
     {
         if (ownWindow != 0 && Native.Front() != ownWindow) throw new FocusLost(Describe(KoreanIme.Front()));
     }
@@ -292,8 +329,32 @@ internal static class Program
         }
     }
 
+    /// <summary>How the IME composes keys typed in Korean mode, against the engine's reading
+    /// (the Mac's 2-set): consonants with no vowel, vowels with no consonant, clusters.</summary>
+    private static void Clusters(Field field)
+    {
+        field.Open();
+        Settle();
+        Check("앞 창", Foreground.Bring(field.Window), Describe(KoreanIme.Front()));
+        ownWindow = field.Window;
+        InputPoster.Before = Guard;
+        string[] cases = ["rt", "sw", "sg", "fr", "fa", "fq", "ft", "fx", "fv", "fg", "qt", "rr", "tt", "sr", "rtk", "swi", "fqt",
+                          "hk", "ho", "hl", "nj", "np", "nl", "ml", "hkl", "rhk", "rkrt", "rkrtk", "ekfrt", "dkssudrt", "Rt", "Qt", "rT"];
+        foreach (var keys in cases)
+        {
+            field.Clear();
+            KoreanIme.Switch(KoreanIme.Front(), hangul: true);
+            InputPoster.TypeAsPerson(keys + " ", 30, InputPoster.Tag);
+            Thread.Sleep(250);
+            var shown = field.Text().Trim();
+            var reading = KeyboardItda.Engine.TypingSession.Reading(keys, KeyboardItda.Engine.InputMode.Korean);
+            var modeled = WindowsHangul.Shown(reading);
+            Check($"{keys,-9} 윈도우 {Show(shown)}", shown == modeled, $"엔진 {Show(reading)}{(modeled != reading ? $" → 윈도우식 {Show(modeled)}" : "")}");
+        }
+    }
+
     /// <summary>A text field this program opens and types into.</summary>
-    private abstract class Field
+    internal abstract class Field
     {
         public abstract string Name { get; }
         public nint Window { get; protected set; }

@@ -12,12 +12,19 @@ public static class InputPoster
     /// <summary>"KBIT", in each posted key's extra information.</summary>
     public const nint Tag = 0x4B424954;
 
+    /// <summary>A person's key held back during a replacement and sent on after it.</summary>
+    public const nint ReleasedTag = 0x4B424955;
+    /// <summary>The same, for the key that ended the word: the session has had it already.</summary>
+    public const nint ReleasedBoundaryTag = 0x4B424956;
+    /// <summary>Keys a test types as if a person did: the app treats them as the person's.</summary>
+    public const nint PersonTag = 0;
+
     public const ushort Back = 0x08, Space = 0x20, Left = 0x25, Right = 0x27, Hangul = 0x15, Escape = 0x1B;
 
-    private static Native.INPUT Key(ushort virtualKey, bool up)
+    private static Native.INPUT Key(ushort virtualKey, bool up, nint tag = Tag, ushort? scan = null, bool? extended = null)
     {
         var flags = up ? Native.KEYEVENTF_KEYUP : 0;
-        if (virtualKey is Left or Right or 0x21 or 0x22 or 0x23 or 0x24 or 0x26 or 0x28 or 0x2D or 0x2E)
+        if (extended ?? virtualKey is Left or Right or 0x21 or 0x22 or 0x23 or 0x24 or 0x26 or 0x28 or 0x2D or 0x2E)
             flags |= Native.KEYEVENTF_EXTENDEDKEY;
         return new Native.INPUT
         {
@@ -26,7 +33,7 @@ public static class InputPoster
             {
                 ki = new Native.KEYBDINPUT
                 {
-                    wVk = virtualKey, wScan = (ushort)Native.MapVirtualKeyW(virtualKey, 0), dwFlags = flags, dwExtraInfo = Tag,
+                    wVk = virtualKey, wScan = scan ?? (ushort)Native.MapVirtualKeyW(virtualKey, 0), dwFlags = flags, dwExtraInfo = tag,
                 },
             },
         };
@@ -71,23 +78,36 @@ public static class InputPoster
         // One press (down and up) at a time. Thread.Sleep would wait a whole timer tick (up to
         // 15.6ms), so the pause is waited out on the clock.
         var sent = 0;
-        var ticks = (long)(milliseconds / 1000 * Stopwatch.Frequency);
         for (var index = 0; index < inputs.Count; index += 2)
         {
             sent += (int)Native.SendInput(2, [inputs[index], inputs[index + 1]], Marshal.SizeOf<Native.INPUT>());
-            var until = Stopwatch.GetTimestamp() + ticks;
-            while (Stopwatch.GetTimestamp() < until) Thread.Yield();
+            Wait(milliseconds);
         }
         return sent;
     }
 
     /// <summary>Presses each virtual key in turn (down, up), <paramref name="pause"/> ms apart
     /// (0: in one burst).</summary>
-    public static int Keys(IEnumerable<ushort> virtualKeys, double? pause = null)
+    public static int Keys(IEnumerable<ushort> virtualKeys, double? pause = null, nint tag = Tag)
     {
         var inputs = new List<Native.INPUT>();
-        foreach (var key in virtualKeys) { inputs.Add(Key(key, false)); inputs.Add(Key(key, true)); }
+        foreach (var key in virtualKeys) { inputs.Add(Key(key, false, tag)); inputs.Add(Key(key, true, tag)); }
         return Send(inputs, pause);
+    }
+
+    /// <summary>Sends keys the hook caught as they were (down or up, scan code, extended), each
+    /// with its tag, one at a time: in one burst Chrome took the letter after a 한/영 key, or
+    /// after a switch, in the old mode (figma came out ㄹigma, 1 in 70).</summary>
+    public static int Replay(IReadOnlyList<(KeyboardHook.KeyEvent Key, nint Tag)> keys)
+    {
+        var sent = 0;
+        foreach (var (key, tag) in keys)
+        {
+            var input = Key((ushort)key.VirtualKey, !key.Down, tag, (ushort)key.ScanCode, key.Extended);
+            sent += (int)Native.SendInput(1, [input], Marshal.SizeOf<Native.INPUT>());
+            Wait(key.VirtualKey == Hangul ? 30 : 3);
+        }
+        return sent;
     }
 
     /// <summary>Holds the keys down in order and lets them go in reverse (Ctrl+A is [0x11, 'A']).</summary>
@@ -100,8 +120,35 @@ public static class InputPoster
 
     /// <summary>Types ASCII letters and spaces as key presses, so an input method composes them
     /// as the person's own keys (in Korean mode "gksrmf" becomes 한글).</summary>
-    public static int Typed(string keys, double? pause = null) =>
-        Keys(keys.Select(c => (ushort)char.ToUpperInvariant(c)), pause ?? ComposePause);
+    public static int Typed(string keys, double? pause = null, nint tag = Tag) =>
+        Keys(keys.Select(c => (ushort)char.ToUpperInvariant(c)), pause ?? ComposePause, tag);
+
+    /// <summary>Types <paramref name="keys"/> (US-layout characters: letters, digits, marks,
+    /// with Shift where needed) as a person would, <paramref name="pause"/> ms apart, untagged
+    /// unless <paramref name="tag"/> says otherwise. For tests that drive the app end to end.</summary>
+    public static int TypeAsPerson(string keys, double pause, nint tag = PersonTag)
+    {
+        var sent = 0;
+        foreach (var character in keys)
+        {
+            if (UsKeys.For(character) is not var (key, shift)) continue;
+            var inputs = new List<Native.INPUT>();
+            if (shift) inputs.Add(Key(UsKeys.LeftShift, false, tag));
+            inputs.Add(Key(key, false, tag));
+            inputs.Add(Key(key, true, tag));
+            if (shift) inputs.Add(Key(UsKeys.LeftShift, true, tag));
+            Before?.Invoke();
+            sent += (int)Native.SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<Native.INPUT>());
+            Wait(pause);
+        }
+        return sent;
+    }
+
+    private static void Wait(double milliseconds)
+    {
+        var until = Stopwatch.GetTimestamp() + (long)(milliseconds / 1000 * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < until) Thread.Yield();
+    }
 
     public static int Backspaces(int count, double? pause = null) => Keys(Enumerable.Repeat(Back, count), pause ?? BackspacePause);
 

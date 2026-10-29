@@ -89,7 +89,7 @@ internal static class Simulation
     }
 
     /// <summary>Types <paramref name="sentence"/> and a closing space, then goes back over what is wrong.</summary>
-    public static Outcome Run(string sentence, Policy policy, Decider decider, bool terminal)
+    public static Outcome Run(string sentence, Policy policy, Decider decider, bool terminal, Action<string>? trace = null)
     {
         var session = new TypingSession(decider);
         var field = new Field(policy == Policy.AllEnglish ? InputMode.English : InputMode.Korean);
@@ -115,6 +115,7 @@ internal static class Simulation
                     || (c.Screen == InputMode.English
                         && before.ToLowerInvariant().EndsWith(c.Plan.ExpectedOnScreen.ToLowerInvariant(), StringComparison.Ordinal)));
             }
+            trace?.Invoke($"변환 {conversion.Kind} 화면 \"{field.BeforeCaret}\" 고름 {choice?.Plan.ExpectedOnScreen}→{choice?.Plan.Insert}");
             if (choice is not null)
             {
                 field.Replace(choice.Plan);
@@ -132,7 +133,9 @@ internal static class Simulation
             if (key.EndsWord is { } boundary)
             {
                 // The app holds the key that ended the word while the word is replaced.
+                trace?.Invoke($"키 {key.Kind} {key.Character} 모드 {field.Mode}");
                 var effects = session.KeyPressed(key, field.Mode, terminal, now);
+                if (effects.Note is { } note) trace?.Invoke($"단어 {note.Word} {note.Reason} {note.Margin:F2} {note.Converted}");
                 if (effects.Conversion?.Before(boundary) is { } held)
                 {
                     effects.Conversion = held;
@@ -147,6 +150,7 @@ internal static class Simulation
             if (character is { } c) field.Type(c);
             if (key.Kind == TypingSession.KeyKind.Left) field.Left();
             else if (key.Kind == TypingSession.KeyKind.Right) field.Right();
+            trace?.Invoke($"키 {key.Kind} {key.Character} 모드 {field.Mode}");
             Perform(session.KeyPressed(key, field.Mode, terminal, now));
         }
 
@@ -156,6 +160,7 @@ internal static class Simulation
             var previous = field.Mode;
             field.Commit();
             field.Mode = mode;
+            trace?.Invoke($"전환 {previous}→{mode}");
             Perform(session.SourceSwitched(previous));
         }
 
