@@ -22,6 +22,8 @@
   <!-- The language pack the Mac ships, shared as it is. -->
   <ItemGroup>
     <None Include="..\..\..\LangPacks\ko-en\**" LinkBase="LangPacks\ko-en" CopyToOutputDirectory="PreserveNewest" />
+    <!-- What the Swift engine answers (`langpack parity`), for ParityTests to compare. -->
+    <None Include="Parity\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

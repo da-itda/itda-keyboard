@@ -351,6 +351,8 @@ case "dictwords":
     print("\(kept.count) words → \(arguments[2])")
 case "early":
     try Early.main(arguments: arguments)
+case "parity":
+    try Parity.main(arguments: arguments)
 case "score":
     try Score.main(arguments: arguments)
 case "gen":
