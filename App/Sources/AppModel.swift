@@ -157,15 +157,15 @@ final class AppModel: ObservableObject {
     private var serviceWatchTimer: Timer?
     private var serviceWatch = CursorServiceWatch()
 
-    /// Every 30 s, the service drawing macOS's 한/A label: averaging 15% CPU or more over
-    /// that time it is stuck (idle it uses 0–1%), and it is restarted at once. It holds
+    /// Every 30 s, the service drawing macOS's 한/A label: averaging 10% CPU or more over
+    /// that time it is stuck (idle it uses 0–1%), and it is restarted at once, unasked. It holds
     /// nothing; macOS starts a fresh one when it next needs it.
     private func watchCursorService() {
         serviceWatchTimer?.invalidate()
         _ = serviceWatch.sample()
         serviceWatchTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let load = self.serviceWatch.sample(), load.percent >= 15 else { return }
+                guard let self, let load = self.serviceWatch.sample(), load.percent >= 10 else { return }
                 kill(load.pid, SIGKILL)
                 self.log.notice("CursorUIViewService at \(Int(load.percent), privacy: .public)% CPU for 30 s; restarted")
                 DevTypingLog.write("macOS 표시 프로그램 재시작", ["cpu": Int(load.percent)])

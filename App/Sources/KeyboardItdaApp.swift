@@ -73,13 +73,11 @@ struct KeyboardItdaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @ObservedObject private var model = AppModel.shared
 
+    /// The menu bar icon and its panel are AppKit's (StatusItemController), sized to 22 pt;
+    /// SwiftUI only needs some scene to run the app. One that is never shown: an empty
+    /// Settings scene came back as a blank 900×450 window whenever the app was relaunched.
     var body: some Scene {
-        MenuBarExtra {
-            MenuPanel(model: model)
-        } label: {
-            Image(systemName: model.isPaused ? "keyboard.badge.ellipsis" : "keyboard")
-        }
-        .menuBarExtraStyle(.window)
+        MenuBarExtra("키보드잇다", isInserted: .constant(false)) { EmptyView() }
     }
 }
 
@@ -98,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         termination = source
-        MainActor.assumeIsolated { AppModel.shared.start() }
+        MainActor.assumeIsolated {
+            StatusItemController.install(model: AppModel.shared)
+            AppModel.shared.start()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

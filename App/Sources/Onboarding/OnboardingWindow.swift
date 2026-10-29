@@ -10,6 +10,7 @@ enum OnboardingWindow {
     private static var window: NSWindow?
 
     static func open(model: AppModel) {
+        StatusItemController.shared?.close()
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(model: model) {
                 close()
