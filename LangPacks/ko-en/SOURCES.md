@@ -23,7 +23,7 @@ swift run -c release --package-path Tools/langpack langpack eval LangPacks/ko-en
 
 ## en.dict
 
-macOS `/usr/share/dict/words`(Webster's Second International, 1934, 퍼블릭 도메인)에서 끝이 조사 키로 읽히는 단어(york, dark, network 등 486개)만 소문자로 뽑은 목록. 이 단어들은 조사로 나누지 않는다. 만들기: `langpack dictwords LangPacks/ko-en/en.dict`.
+macOS `/usr/share/dict/words`(Webster's Second International, 1934, 퍼블릭 도메인)에서 끝이 조사 키로 읽히는 단어(york, dark, network 등, tails.tsv의 꼬리 포함 672개)만 소문자로 뽑은 목록. 이 단어들은 조사로 나누지 않는다. 만들기: `langpack dictwords LangPacks/ko-en/en.dict`.
 
 ## 대화체 낱말 (ko.words·ko.ngram에 더함)
 
@@ -44,3 +44,12 @@ langpack gen data/train-pack data/train/sentences.tsv data/train/examples.tsv --
 langpack gen data/eval-pack data/train/all_validation_sentences.tsv data/train/validation.tsv --english 300 --all-english --seed 1028 --raw data/raw --typos 0.01
 langpack score data/train-pack data/train/examples.tsv data/eval-pack data/train/validation.tsv --with-baseline --cost 10 --keep-below 0.5 --write LangPacks/ko-en/score.tsv
 ```
+
+## tails.tsv
+
+영어 바로 뒤에 붙는 한국어 꼬리(조사 목록 밖의 서술격·하다·되다·접사와 드문 조사) 766꼴. 손으로 만든 목록이 아니라 다음 두 가지로 만든다(`docs/mixed-words.md` 4-1).
+
+- 형태소 규칙: Kiwi(kiwipiepy, https://github.com/bab2min/kiwipiepy)로 "어간 + 선어말어미 + 어미"와 "접사 + 조사"를 이어 만들고 다시 분석해 문법 조각만으로 읽히는 꼴만 남김. 어떤 어미가 어떤 선어말어미 뒤에 오는지는 `Tools/langdata/make_tails.py`에 적은 한국어 문법 규칙.
+- 실제 쓰임: 한국어 GitHub 이슈 5,601개(`Tools/langdata/fetch_github_ko.sh`, 2026-11-02 검색 API)와 위키백과 덤프에서 영어 뒤에 붙은 꼬리를 세어, 세 번 이상 나온 두 글자 이상 조사·서술격 꼴을 더함. 꼬리 꼴과 개수만 쓰고 원문은 넣지 않음.
+
+만들기: `data/.venv/bin/python -I Tools/langdata/mixed_tails.py data/raw/github-ko <kowiki dump> Packages/KeyboardItdaEngine/Sources/Decision/JosaSplit.swift --out data/raw/mixed-tails.tsv --tokens data/raw/mixed-tokens.tsv` 뒤 `Tools/langdata/make_tails.py ... LangPacks/ko-en/tails.tsv`, 그다음 `langpack dictwords LangPacks/ko-en/en.dict`(꼬리로 끝나는 사전 단어는 나누지 않음).

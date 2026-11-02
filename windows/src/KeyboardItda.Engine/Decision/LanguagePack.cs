@@ -11,6 +11,7 @@ public static class LanguagePack
         if (File.Exists(Path.Combine(folder, "en.dict")))
             decider.DictionaryParticleLike = new HashSet<string>(Read("en.dict").Split('\n', StringSplitOptions.RemoveEmptyEntries),
                                                                  StringComparer.Ordinal);
+        if (File.Exists(Path.Combine(folder, "tails.tsv"))) JosaSplitter.UseTails(Read("tails.tsv"));
         // The learned score over the rules; without it the rules decide alone.
         if (File.Exists(Path.Combine(folder, "score.tsv"))) decider.WordScoreModel = WordScore.Parse(Read("score.tsv"));
         return decider;

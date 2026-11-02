@@ -113,6 +113,7 @@ func loadDecider(_ pack: URL) throws -> Decider {
     var decider = Decider(korean: KeyModel(parsing: try text("ko.ngram")), english: KeyModel(parsing: try text("en.ngram")),
                           koreanWords: Lexicon(parsing: try text("ko.words")), englishWords: Lexicon(parsing: try text("en.words")))
     if let dictionary = try? text("en.dict") { decider.dictionaryParticleLike = Set(dictionary.split(separator: "\n").map(String.init)) }
+    if let tails = try? text("tails.tsv") { JosaSplitter.useTails(parsing: tails) }
     // WORD_SCORE=0 measures the rules alone.
     if ProcessInfo.processInfo.environment["WORD_SCORE"] != "0", let score = try? text("score.tsv") {
         decider.wordScore = WordScore(parsing: score)
@@ -343,6 +344,11 @@ case "eval":
     }
 case "dictwords":
     // langpack dictwords <out>: dictionary words whose end reads as a particle (en.dict)
+    // The pack's tails first: a dictionary word ending in any of them is never split.
+    let packFolder = URL(fileURLWithPath: arguments[2]).deletingLastPathComponent()
+    if let tails = try? String(contentsOf: packFolder.appendingPathComponent("tails.tsv"), encoding: .utf8) {
+        JosaSplitter.useTails(parsing: tails)
+    }
     let words = try String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)
         .split(separator: "\n").map { $0.lowercased() }
     let kept = Set(words.filter { word in

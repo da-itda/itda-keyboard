@@ -35,7 +35,7 @@ public enum JosaSplitter {
     /// More of what Korean puts straight after an English word, beyond the particles: the
     /// copula, 하다 and 되다 forms, noun suffixes. Taken only after an English head for sure
     /// (`Decider`): their keys also end Korean words typed with a slip (ㅁ사합니다).
-    public static let moreTails: [String] = [
+    public static let builtInTails: [String] = [
         // The copula on a noun (API야, Docker일까요).
         "이야", "이면", "일까요", "이니까", "인지", "이거나", "이든", "이겠죠", "이잖아요",
         // 하다 and 되다 on an English verb or noun, as Korean writers use them: commit했어요,
@@ -50,13 +50,28 @@ public enum JosaSplitter {
         "들이", "들을", "들은", "들도", "들의", "들에게", "들한테", "님이", "님께", "님은", "님을", "님의",
         "용으로", "별로", "상으로",
     ]
+    /// The other tails the engine splits: the built-in ones and the language pack's
+    /// (`tails.tsv`, made from Korean morphology and real text by Tools/langdata/make_tails.py).
+    public nonisolated(unsafe) private(set) static var moreTails: [String] = builtInTails
     /// Particles, then the other tails.
-    public static let tails: [String] = Array(NSOrderedSet(array: particles + moreTails)) as! [String]
+    public nonisolated(unsafe) private(set) static var tails: [String] = Array(NSOrderedSet(array: particles + builtInTails)) as! [String]
+
+    /// Takes the language pack's tails (`tails.tsv`: tail, kind, source; # comments), once,
+    /// when the pack is loaded.
+    public static func useTails(parsing text: String) {
+        let forms = text.split(separator: "\n").filter { !$0.hasPrefix("#") && !$0.hasPrefix("tail\t") }
+            .compactMap { $0.split(separator: "\t").first.map(String.init) }
+            .filter { TwoSetKorean.decompose($0) != nil }
+        moreTails = Array(NSOrderedSet(array: builtInTails + forms)) as! [String]
+        tails = Array(NSOrderedSet(array: particles + moreTails)) as! [String]
+        tailSet = Set(tails)
+        longestTailKeys = tails.map { TwoSetKorean.decompose($0)!.count }.max()!
+    }
 
     private static let particleSet = Set(particles)
-    private static let tailSet = Set(tails)
+    private nonisolated(unsafe) static var tailSet = Set(tails)
     public static func isMoreTail(_ josa: String) -> Bool { tailSet.contains(josa) && !particleSet.contains(josa) }
-    private static let longestTailKeys = tails
+    private nonisolated(unsafe) static var longestTailKeys = tails
         .map { TwoSetKorean.decompose($0)!.count }
         .max()!
 

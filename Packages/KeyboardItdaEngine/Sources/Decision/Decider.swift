@@ -151,11 +151,6 @@ public struct Decider: Sendable {
         chatKorean.contains(word) ? max(koreanWords.count(word), thresholds.commonKorean * 100) : koreanWords.count(word)
     }
 
-    /// The keys as Korean words are listed by: Shift only where it changes the jamo.
-    static func koreanKeys(_ keys: some StringProtocol) -> String {
-        String(keys.map { $0.isUppercase && !"QWERTOP".contains($0) ? Character($0.lowercased()) : $0 })
-    }
-
     /// The rules' verdict, then the score over it where one is loaded: it may convert a word
     /// the rules left (to after English in Korean mode) or leave one they converted. Never
     /// over the safety rules (a learned word, an installed program, chat jamo), in a
@@ -322,7 +317,7 @@ public struct Decider: Sendable {
             && koreanCount < thresholds.commonKorean && margin < thresholds.withWord && previousWasKorean != false
             ? mixedSplit(piece) : nil
         if broken || englishCapital, english < thresholds.commonEnglish, !dictionaryWord,
-           let split = preferredSplit(String(piece)),
+           let split = preferredSplit(String(piece), afterDigit: afterDigit),
            screen == .english || headCanBeEnglish(split.head, previousWasKorean: previousWasKorean) {
             splitHead = split.head.count
             let evidence = englishEvidence(split.head)
@@ -342,7 +337,7 @@ public struct Decider: Sendable {
         // Korean screen the head must also look English by its keys: 덱은 is not epr은.
         if !broken, !dictionaryWord, english < thresholds.knownEnglish,
            koreanCount < thresholds.commonKorean,
-           let split = preferredSplit(String(piece)),
+           let split = preferredSplit(String(piece), afterDigit: afterDigit),
            split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,
            screen == .english || englishMargin(split.head) > thresholds.withWord {
             splitParticle = true
@@ -606,86 +601,6 @@ public struct Decider: Sendable {
         return nil
     }
 
-    /// Keys that type a consonant in two-set Korean.
-    /// Consonants typed as chat (ㅋㅋㅋ, ㅇㅋ, ㄱㅅ): one consonant again and again, or a
-    /// shorthand pair and its last consonant repeated. English a and e are consonant keys
-    /// in Korean (was is ㅈㅁㄴ), so consonant keys alone are not chat.
-    static let chatPairs: Set<String> = ["ㅇㅋ", "ㄱㅅ", "ㅈㅅ", "ㅊㅋ", "ㅇㅈ", "ㅎㅇ", "ㅂㅇ", "ㅅㄱ", "ㅁㅊ", "ㄹㅇ",
-                                         "ㅈㄹ", "ㄱㄷ", "ㄴㄴ", "ㅇㅇ"]
-    static func isChatShorthand(_ keys: String) -> Bool {
-        let keys = Array(keys)
-        guard let first = keys.first, keys.allSatisfy(isConsonantKey) else { return false }
-        if keys.allSatisfy({ $0 == first }) { return true }
-        guard keys.count >= 2, let strokes = KeyStroke.keys(typed: String(keys.prefix(2))) else { return false }
-        return chatPairs.contains(TwoSetKorean.compose(strokes)) && keys.dropFirst(2).allSatisfy { $0 == keys[1] }
-    }
-
-    static func isConsonantKey(_ key: Character) -> Bool {
-        !"yuiophjklbnm".contains(Character(key.lowercased()))
-    }
-
-    /// Jamo that chat repeats on their own: ㅋㅋ, ㅎㅎ, ㅠㅠ, ㅜㅜ, ㅡㅡ, ㅉㅉ, ㅇㅇ, ㄷㄷ.
-    static let chatJamo: Set<Character> = ["ㅋ", "ㅎ", "ㅠ", "ㅜ", "ㅡ", "ㅉ", "ㅇ", "ㄷ"]
-
-    /// Keys typed in Korean mode that read as chat: a run of one chat jamo twice or more,
-    /// or a face (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ), alone or beside whole syllables (개꿀잼ㅋㅋ, ㅋㅋㅋ다,
-    /// 감동.ㅠㅠ). Lone jamo anywhere else (ㅕㄹ연까지) is no chat.
-    public static func isKoreanChat(_ typed: String) -> Bool {
-        // The screen, as two-set Korean shows the keys; other characters as they are.
-        var shown: [Character] = []
-        var run = ""
-        func flush() {
-            if !run.isEmpty, let keys = KeyStroke.keys(typed: run) { shown += Array(TwoSetKorean.compose(keys)) }
-            run = ""
-        }
-        for character in typed {
-            if character.isASCII, character.isLetter { run.append(character) } else { flush(); shown.append(character) }
-        }
-        flush()
-        var found = false
-        var index = 0
-        var left: [Character] = []
-        while index < shown.count {
-            let character = shown[index]
-            guard chatJamo.contains(character) else {
-                left.append(character)
-                index += 1
-                continue
-            }
-            var end = index
-            while end + 1 < shown.count, shown[end + 1] == character { end += 1 }
-            // A face: jamo, a mark or none, jamo (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ).
-            let face = end == index && index + 2 < shown.count && ".,_^".contains(shown[index + 1])
-                && chatJamo.contains(shown[index + 2])
-            let pair = end == index && index + 1 < shown.count && "ㅠㅜ".contains(character)
-                && "ㅠㅜ".contains(shown[index + 1])
-            if end > index || face || pair {
-                found = true
-                index = face ? index + 3 : pair ? index + 2 : end + 1
-            } else {
-                left.append(character)
-                index += 1
-            }
-        }
-        return found && !left.contains(where: ManualConversion.isLoneJamo)
-    }
-
-    /// One chat jamo key over and over in lower case, as typed in English mode: zz (ㅋㅋ),
-    /// ggg (ㅎㅎㅎ), bbb (ㅠㅠㅠ), nnn (ㅜㅜㅜ). Twice only for ㅋ: gg and bb are English
-    /// often enough (good game, BB gun).
-    static func isChatRun(_ typed: String) -> Bool {
-        guard let first = typed.first, "zgbn".contains(first), typed.count >= (first == "z" ? 2 : 3) else { return false }
-        return typed.allSatisfy { $0 == first }
-    }
-
-    static func isVowelJamo(_ character: Character) -> Bool {
-        guard let value = character.unicodeScalars.first?.value else { return false }
-        return (0x314F...0x3163).contains(value)
-    }
-
-    /// Polite and plain sentence endings of speech, rare in the encyclopedia text.
-    static let conversationalEndings = ["요", "죠", "니다", "니까"]
-
     /// Units written straight after a number: kept English (4m, 60cm, 5th, 3pm).
     public var units: Set<String> = [
         "km", "cm", "mm", "nm", "um", "m", "kg", "mg", "g", "t", "ml", "l", "cc", "kb", "mb", "gb", "tb", "pb",
@@ -801,7 +716,7 @@ public struct Decider: Sendable {
                                            || englishMargin(part.text) > thresholds.withWord)) {
                     // Broken and English-looking: a Korean typo is broken too.
                     english = true
-                } else if broken, isLast, let josa = JosaSplitter.candidates(typed: part.text, particlesOnly: true).first,
+                } else if broken, isLast, let josa = preferredSplit(part.text, afterDigit: afterDigit),
                           TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
                     english = true
                 } else if englishCount >= thresholds.knownEnglish {
@@ -809,7 +724,7 @@ public struct Decider: Sendable {
                 } else {
                     return nil
                 }
-                if english, isLast, let josa = JosaSplitter.candidates(typed: part.text, particlesOnly: true).first,
+                if english, isLast, let josa = preferredSplit(part.text, afterDigit: afterDigit),
                    TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
                     // keyboard-itda가: the particle at the end stays Korean.
                     out += josa.head + josa.josa
@@ -852,85 +767,11 @@ public struct Decider: Sendable {
                                insert: String(out.dropFirst(kept)) + trailing, target: lastTarget)
     }
 
-    /// Whether the word is English for sure (`englishEvidence`), alone or before a particle,
-    /// and reads as syllables too: ㅋㅋ, ㅠㅜ or mm alone stay faces.
-    private func readsAsEnglish(_ word: String, trailing: String) -> Bool {
-        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
-              let keys = KeyStroke.keys(typed: piece),
-              TwoSetKorean.compose(keys).contains(where: { !ManualConversion.isLoneJamo($0) })
-        else { return false }
-        return (piece.count >= 4 && englishEvidence(String(piece)) == .known)
-            || JosaSplitter.candidates(typed: String(piece)).contains { $0.head.count >= 3 && englishEvidence($0.head) == .known }
-    }
-
-    /// Where to split an English word from the Korean after it: before the tail whose head is
-    /// English for sure, the commonest such head first (video로, not vid대로); else before the
-    /// longest tail.
-    /// The other tails (했어요, 들) take a head English for sure, of three keys or more, and a
-    /// whole that is no Korean word (clago is 침해, not cla해) nor a listed English one.
-    /// Nor a head that reads, in Korean, as one consonant left over and whole syllables after
-    /// it: the start of a Korean word slipped (ㅁ사합니다 for 감사합니다); English typed in
-    /// Korean mode leaves vowels or more jamo over (메ㅑ, 채ㅡㅡㅑㅅ) or makes syllables only (첸).
-    func preferredSplit(_ piece: String) -> JosaSplit? {
-        let wholeIsKorean = KeyStroke.keys(typed: piece).map { koreanCount(TwoSetKorean.compose($0)) >= thresholds.commonKorean } ?? false
-            || englishWords.count(piece.lowercased()) >= thresholds.knownEnglish  // or English (domingo is no domin해)
-        let candidates = JosaSplitter.candidates(typed: piece).filter { split in
-            guard JosaSplitter.isMoreTail(split.josa) else { return true }
-            return !wholeIsKorean && split.head.count >= 3 && englishEvidence(split.head) == .known
-                && !Self.readsAsSlippedKorean(split.head)
-        }
-        // A tie keeps the longer tail, as the candidates come (Schreibmax라는, not Schreibmaxfk는).
-        var best: JosaSplit?
-        for split in candidates where englishEvidence(split.head) == .known {
-            if best == nil || englishWords.count(split.head.lowercased()) > englishWords.count(best!.head.lowercased()) { best = split }
-        }
-        return best ?? candidates.first
-    }
-
-    static func readsAsSlippedKorean(_ head: String) -> Bool {
-        guard let keys = KeyStroke.keys(typed: head) else { return false }
-        let reading = Array(TwoSetKorean.compose(keys))
-        guard reading.count >= 2, let first = reading.first, ManualConversion.isLoneJamo(first), !isVowelJamo(first)
-        else { return false }
-        return !reading.dropFirst().contains(where: ManualConversion.isLoneJamo)
-    }
-
-    /// The keys of a word the person taught as English, when the rest is a particle after it
-    /// (cps taught, cpsrk is cps가).
-    private func taughtEnglishHead(_ piece: String) -> Int? {
-        JosaSplitter.candidates(typed: piece)
-            .first { $0.head.count >= 2 && learned[$0.head.lowercased()] == .english }
-            .map(\.head.count)
-    }
-
-    /// Where the switch splits `piece` into English and a Korean particle (cpsrk is cps가),
-    /// and whether that is the likelier fix: taught so, or English for sure before the
-    /// particle (taught, a program's name, a listed word, capitals). One whose head only
-    /// looks English, or that is no Korean word either (cps, 첸), is offered after the whole
-    /// word flipped; a head that reads as a Korean word is never split (tkrhkfmf is 사과를).
-    public func particleSplit(_ piece: String) -> (headKeys: Int, first: Bool)? {
-        let form = piece.lowercased()
-        if let head = learnedMixed[form] { return (head, true) }
-        guard learned[form] == nil, !dictionaryParticleLike.contains(form),
-              let split = preferredSplit(piece).flatMap({ $0.head.count >= 2 ? $0 : nil })
-                ?? JosaSplitter.candidates(typed: piece).first(where: { $0.head.count >= 2 })
-        else { return nil }
-        switch englishEvidence(split.head) {
-        case .known: return (split.head.count, true)
-        case .pattern: return (split.head.count, false)
-        case .none:
-            guard let keys = KeyStroke.keys(typed: split.head),
-                  koreanWords.count(TwoSetKorean.compose(keys)) < thresholds.commonKorean
-            else { return nil }
-            return (split.head.count, false)
-        }
-    }
-
-    private enum Evidence { case none, pattern, known }
+    enum Evidence { case none, pattern, known }
 
     /// How sure it is that the part before a particle is English: learned, listed or an
     /// acronym (known), or only keys that look English (pattern).
-    private func englishEvidence(_ head: String) -> Evidence {
+    func englishEvidence(_ head: String) -> Evidence {
         let form = head.lowercased()
         if learned[form] == .english || fixedEnglish.contains(form)
             || englishWords.count(form) >= thresholds.knownEnglish { return .known }
@@ -941,7 +782,7 @@ public struct Decider: Sendable {
     }
 
     /// English score minus Korean score of `keys`, nats per key.
-    private func englishMargin(_ keys: String) -> Double {
+    func englishMargin(_ keys: String) -> Double {
         english.score(KeyModel.englishKeys(keys)) - korean.score(KeyModel.koreanKeys(keys))
     }
 }

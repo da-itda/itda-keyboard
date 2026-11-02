@@ -299,7 +299,7 @@ public sealed partial class Decider
                          && koreanCount < Limits.CommonKorean && margin < Limits.WithWord && previousWasKorean != false
             ? MixedSplit(piece) : null;
         if ((broken || englishCapital) && english < Limits.CommonEnglish && !dictionaryWord
-            && PreferredSplit(piece) is { } split
+            && PreferredSplit(piece, afterDigit) is { } split
             && (screen == InputMode.English || HeadCanBeEnglish(split.Head, previousWasKorean)))
         {
             splitHead = split.Head.Length;
@@ -318,7 +318,7 @@ public sealed partial class Decider
         // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
         // English head and a whole that is a word in neither list.
         if (!broken && !dictionaryWord && english < Limits.KnownEnglish && koreanCount < Limits.CommonKorean
-            && PreferredSplit(piece) is { } listed
+            && PreferredSplit(piece, afterDigit) is { } listed
             && listed.Head.Length >= Limits.MinimumKeys && EnglishEvidence(listed.Head) == Evidence.Known
             && (screen == InputMode.English || EnglishMargin(listed.Head) > Limits.WithWord))
         {
@@ -538,86 +538,6 @@ public sealed partial class Decider
         return null;
     }
 
-    internal static readonly HashSet<string> ChatPairs = new(["ㅇㅋ", "ㄱㅅ", "ㅈㅅ", "ㅊㅋ", "ㅇㅈ", "ㅎㅇ", "ㅂㅇ", "ㅅㄱ", "ㅁㅊ", "ㄹㅇ",
-                                                              "ㅈㄹ", "ㄱㄷ", "ㄴㄴ", "ㅇㅇ"], StringComparer.Ordinal);
-
-    /// <summary>Consonants typed as chat (ㅋㅋㅋ, ㅇㅋ, ㄱㅅ): one consonant again and again, or a
-    /// shorthand pair and its last consonant repeated.</summary>
-    internal static bool IsChatShorthand(string keys)
-    {
-        if (keys.Length == 0 || !keys.All(IsConsonantKey)) return false;
-        if (keys.All(c => c == keys[0])) return true;
-        if (keys.Length < 2 || KeyStroke.Keys(keys[..2]) is not { } strokes) return false;
-        return ChatPairs.Contains(TwoSetKorean.Compose(strokes)) && keys[2..].All(c => c == keys[1]);
-    }
-
-    /// <summary>Keys that type a consonant in two-set Korean.</summary>
-    internal static bool IsConsonantKey(char key) => !"yuiophjklbnm".Contains(char.ToLowerInvariant(key));
-
-    /// <summary>Jamo that chat repeats on their own: ㅋㅋ, ㅎㅎ, ㅠㅠ, ㅜㅜ, ㅡㅡ, ㅉㅉ, ㅇㅇ, ㄷㄷ.</summary>
-    private const string ChatJamo = "ㅋㅎㅠㅜㅡㅉㅇㄷ";
-
-    /// <summary>Keys typed in Korean mode that read as chat: a run of one chat jamo twice or more,
-    /// or a face (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ), alone or beside whole syllables. Lone jamo anywhere else is no chat.</summary>
-    public static bool IsKoreanChat(string typed)
-    {
-        // The screen, as two-set Korean shows the keys; other characters as they are.
-        var shown = new StringBuilder();
-        var run = new StringBuilder();
-        void Flush()
-        {
-            if (run.Length > 0 && KeyStroke.Keys(run.ToString()) is { } keys) shown.Append(TwoSetKorean.Compose(keys));
-            run.Clear();
-        }
-        foreach (var character in typed)
-        {
-            if (Text.IsAsciiLetter(character)) run.Append(character);
-            else { Flush(); shown.Append(character); }
-        }
-        Flush();
-        var text = shown.ToString();
-        var found = false;
-        var index = 0;
-        var left = new List<char>();
-        while (index < text.Length)
-        {
-            var character = text[index];
-            if (!ChatJamo.Contains(character))
-            {
-                left.Add(character);
-                index += 1;
-                continue;
-            }
-            var end = index;
-            while (end + 1 < text.Length && text[end + 1] == character) end += 1;
-            // A face: jamo, a mark or none, jamo (ㅡ.ㅡ, ㅠ_ㅠ, ㅠㅜ).
-            var face = end == index && index + 2 < text.Length && ".,_^".Contains(text[index + 1]) && ChatJamo.Contains(text[index + 2]);
-            var pair = end == index && index + 1 < text.Length && "ㅠㅜ".Contains(character) && "ㅠㅜ".Contains(text[index + 1]);
-            if (end > index || face || pair)
-            {
-                found = true;
-                index = face ? index + 3 : pair ? index + 2 : end + 1;
-            }
-            else
-            {
-                left.Add(character);
-                index += 1;
-            }
-        }
-        return found && !left.Any(Text.IsLoneJamo);
-    }
-
-    /// <summary>One chat jamo key over and over in lower case, as typed in English mode: zz (ㅋㅋ),
-    /// ggg (ㅎㅎㅎ), bbb (ㅠㅠㅠ), nnn (ㅜㅜㅜ). Twice only for ㅋ.</summary>
-    internal static bool IsChatRun(string typed)
-    {
-        if (typed.Length == 0 || !"zgbn".Contains(typed[0]) || typed.Length < (typed[0] == 'z' ? 2 : 3)) return false;
-        return typed.All(c => c == typed[0]);
-    }
-
-    /// <summary>Polite and plain sentence endings of speech, rare in the encyclopedia text.</summary>
-    private static readonly string[] ConversationalEndings = ["요", "죠", "니다", "니까"];
-
     /// <summary>Units written straight after a number: kept English (4m, 60cm, 5th, 3pm).</summary>
     public HashSet<string> Units { get; set; } = new([
         "km", "cm", "mm", "nm", "um", "m", "kg", "mg", "g", "t", "ml", "l", "cc", "kb", "mb", "gb", "tb", "pb",
@@ -727,12 +647,12 @@ public sealed partial class Decider
                          || (broken && (englishCount >= Limits.KnownEnglish || part.Text.Length <= 2
                                         || EnglishMargin(part.Text) > Limits.WithWord)))
                     english = true;
-                else if (broken && isLast && JosaSplitter.Candidates(part.Text, particlesOnly: true) is [var j, ..]
+                else if (broken && isLast && PreferredSplit(part.Text, afterDigit) is { } j
                          && TwoSetKorean.Compose(KeyStroke.Keys(j.Head) ?? []).Any(Text.IsLoneJamo))
                     english = true;
                 else if (englishCount >= Limits.KnownEnglish) english = true;
                 else return null;
-                if (english && isLast && JosaSplitter.Candidates(part.Text, particlesOnly: true) is [var josa, ..]
+                if (english && isLast && PreferredSplit(part.Text, afterDigit) is { } josa
                     && TwoSetKorean.Compose(KeyStroke.Keys(josa.Head) ?? []).Any(Text.IsLoneJamo))
                 {
                     // keyboard-itda가: the particle at the end stays Korean.
@@ -771,83 +691,6 @@ public sealed partial class Decider
         var kept = 0;
         while (kept < shown.Length && kept < outText.Length && shown[kept] == outText[kept]) kept++;
         return new ReplacementPlan(shown.Length - kept + trailing.Length, shown[kept..] + trailing, outText[kept..] + trailing, lastTarget);
-    }
-
-    /// <summary>Whether the word is English for sure (<see cref="EnglishEvidence"/>), alone or before a
-    /// particle, and reads as syllables too: ㅋㅋ, ㅠㅜ or mm alone stay faces.</summary>
-    private bool ReadsAsEnglish(string word, string trailing)
-    {
-        if (ManualConversion.ConvertiblePiece(word, trailing) is not var (piece, _) || KeyStroke.Keys(piece) is not { } keys
-            || TwoSetKorean.Compose(keys).All(Text.IsLoneJamo))
-            return false;
-        return (piece.Length >= 4 && EnglishEvidence(piece) == Evidence.Known)
-            || JosaSplitter.Candidates(piece).Any(c => c.Head.Length >= 3 && EnglishEvidence(c.Head) == Evidence.Known);
-    }
-
-    /// <summary>Where to split an English word from the Korean after it: before the tail whose head is
-    /// English for sure, the commonest such head first (video로, not vid대로); else before the longest
-    /// tail. The other tails (했어요, 들) take a head English for sure, of three keys or more, a whole
-    /// that is no Korean word (clago is 침해, not cla해) nor a listed English one, and a head that does not read as the start of
-    /// a Korean word slipped (ㅁ사합니다 for 감사합니다).</summary>
-    internal JosaSplit? PreferredSplit(string piece)
-    {
-        var wholeIsKorean = (KeyStroke.Keys(piece) is { } strokes && KoreanCount(TwoSetKorean.Compose(strokes)) >= Limits.CommonKorean)
-                            || EnglishWords.Count(piece.ToLowerInvariant()) >= Limits.KnownEnglish;  // or English (domingo is no domin해)
-        var candidates = JosaSplitter.Candidates(piece).Where(split =>
-            !JosaSplitter.IsMoreTail(split.Josa)
-            || (!wholeIsKorean && split.Head.Length >= 3 && EnglishEvidence(split.Head) == Evidence.Known && !ReadsAsSlippedKorean(split.Head)))
-            .ToList();
-        var known = candidates.Where(c => EnglishEvidence(c.Head) == Evidence.Known).ToList();
-        if (known.Count > 0)
-        {
-            var best = known[0];
-            foreach (var c in known.Skip(1))
-                // A tie keeps the longer tail, as the candidates come (Schreibmax라는, not Schreibmaxfk는).
-                if (EnglishWords.Count(c.Head.ToLowerInvariant()) > EnglishWords.Count(best.Head.ToLowerInvariant())) best = c;
-            return best;
-        }
-        return candidates.Count > 0 ? candidates[0] : null;
-    }
-
-    /// <summary>A head that reads, in Korean, as one consonant left over and whole syllables after it.</summary>
-    internal static bool ReadsAsSlippedKorean(string head)
-    {
-        if (KeyStroke.Keys(head) is not { } keys) return false;
-        var reading = TwoSetKorean.Compose(keys);
-        if (reading.Length < 2 || !Text.IsLoneJamo(reading[0]) || Text.IsVowelJamo(reading[0])) return false;
-        return !reading.Skip(1).Any(Text.IsLoneJamo);
-    }
-
-    /// <summary>The keys of a word the person taught as English, when the rest is a particle after
-    /// it (cps taught, cpsrk is cps가).</summary>
-    private int? TaughtEnglishHead(string piece) =>
-        JosaSplitter.Candidates(piece)
-            .Where(c => c.Head.Length >= 2 && Learned.TryGetValue(c.Head.ToLowerInvariant(), out var meant) && meant == InputMode.English)
-            .Select(c => (int?)c.Head.Length)
-            .FirstOrDefault();
-
-    /// <summary>Where the switch splits <paramref name="piece"/> into English and a Korean particle
-    /// (cpsrk is cps가), and whether that is the likelier fix: taught so, or English for sure before
-    /// the particle (taught, a program's name, a listed word, capitals). One whose head only looks
-    /// English, or that is no Korean word either (cps, 첸), is offered after the whole word flipped;
-    /// a head that reads as a Korean word is never split (tkrhkfmf is 사과를).</summary>
-    public (int HeadKeys, bool First)? ParticleSplit(string piece)
-    {
-        var form = piece.ToLowerInvariant();
-        if (LearnedMixed.TryGetValue(form, out var taught)) return (taught, true);
-        if (Learned.ContainsKey(form) || DictionaryParticleLike.Contains(form)) return null;
-        JosaSplit? split = PreferredSplit(piece) is { Head.Length: >= 2 } preferred ? preferred
-            : JosaSplitter.Candidates(piece).Where(c => c.Head.Length >= 2).Cast<JosaSplit?>().FirstOrDefault();
-        if (split is not { } chosen) return null;
-        switch (EnglishEvidence(chosen.Head))
-        {
-            case Evidence.Known: return (chosen.Head.Length, true);
-            case Evidence.Pattern: return (chosen.Head.Length, false);
-            default:
-                if (KeyStroke.Keys(chosen.Head) is not { } keys || KoreanWords.Count(TwoSetKorean.Compose(keys)) >= Limits.CommonKorean)
-                    return null;
-                return (chosen.Head.Length, false);
-        }
     }
 
     private enum Evidence { None, Pattern, Known }

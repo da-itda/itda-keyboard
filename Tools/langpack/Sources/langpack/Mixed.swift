@@ -148,5 +148,34 @@ enum Mixed {
         }
         for k in inSentence.keys.sorted() { let (r, n) = inSentence[k]!; print("\(k)\t\(String(format: "%.0f%%", Double(r) / Double(n) * 100))") }
         print("예: \(sentenceMisses.joined(separator: " / "))")
+
+        // Real words from text (Tools/langdata/mixed_tails.py --tokens): every English word
+        // with a Korean tail seen in Korean GitHub issues and Wikipedia, as often as it was seen,
+        // typed all in one mode inside Korean.
+        if let index = arguments.firstIndex(of: "--real"),
+           let rows = try? String(contentsOfFile: arguments[index + 1], encoding: .utf8) {
+            var right: [String: (Double, Double)] = [:]
+            var misses: [String: [(String, Double)]] = [:]
+            for row in rows.split(separator: "\n").dropFirst() {
+                let f = row.split(separator: "\t").map(String.init)
+                guard f.count == 4, let count = Double(f[3]), f[0].allSatisfy({ $0.isASCII && $0.isLetter }),
+                      let tailKeys = TwoSetKorean.decompose(f[1])?.typedText else { continue }
+                let word = f[0] + tailKeys, expected = f[0] + f[1]
+                for screen in [InputMode.english, .korean] {
+                    let result = applied(word, screen, d.verdict(word: word, trailing: " ", screen: screen, previousWasKorean: true).plan)
+                    let k = "\(f[2])\t\(screen == .korean ? "한글 상태" : "영문 상태")"
+                    var (r, n) = right[k, default: (0, 0)]
+                    n += count
+                    if result == expected { r += count } else { misses[k, default: []].append(("\(shown(word, screen))→\(result)", count)) }
+                    right[k] = (r, n)
+                }
+            }
+            print("\n실제 글의 덩어리(빈도 가중)")
+            for k in right.keys.sorted() {
+                let (r, n) = right[k]!
+                let top = (misses[k] ?? []).sorted { $0.1 > $1.1 }.prefix(5).map { "\($0.0)×\(Int($0.1))" }.joined(separator: ", ")
+                print("\(k)\t\(String(format: "%.1f%%", r / n * 100))\t\(Int(n))\t\(top)")
+            }
+        }
     }
 }

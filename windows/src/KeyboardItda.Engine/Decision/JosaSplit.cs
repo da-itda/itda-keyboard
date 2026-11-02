@@ -35,7 +35,7 @@ public static class JosaSplitter
     /// <summary>More of what Korean puts straight after an English word, beyond the particles: the
     /// copula, 하다 and 되다 forms, noun suffixes. Taken only after an English head for sure
     /// (<see cref="Decider"/>): their keys also end Korean words typed with a slip (ㅁ사합니다).</summary>
-    public static readonly string[] MoreTails =
+    public static readonly string[] BuiltInTails =
     [
         // The copula on a noun (API야, Docker일까요).
         "이야", "이면", "일까요", "이니까", "인지", "이거나", "이든", "이겠죠", "이잖아요",
@@ -51,13 +51,30 @@ public static class JosaSplitter
         "들이", "들을", "들은", "들도", "들의", "들에게", "들한테", "님이", "님께", "님은", "님을", "님의",
         "용으로", "별로", "상으로",
     ];
+    /// <summary>The other tails the engine splits: the built-in ones and the language pack's
+    /// (<c>tails.tsv</c>, made from Korean morphology and real text by Tools/langdata/make_tails.py).</summary>
+    public static string[] MoreTails { get; private set; } = BuiltInTails;
     /// <summary>Particles, then the other tails.</summary>
-    public static readonly string[] Tails = Particles.Concat(MoreTails).Distinct().ToArray();
+    public static string[] Tails { get; private set; } = Particles.Concat(BuiltInTails).Distinct().ToArray();
 
     public static readonly HashSet<string> ParticleSet = new(Particles, StringComparer.Ordinal);
-    private static readonly HashSet<string> TailSet = new(Tails, StringComparer.Ordinal);
+    private static HashSet<string> TailSet = new(Tails, StringComparer.Ordinal);
     public static bool IsMoreTail(string josa) => TailSet.Contains(josa) && !ParticleSet.Contains(josa);
-    private static readonly int LongestTailKeys = Tails.Max(p => TwoSetKorean.Decompose(p)!.Count);
+    private static int LongestTailKeys = Tails.Max(p => TwoSetKorean.Decompose(p)!.Count);
+
+    /// <summary>Takes the language pack's tails (<c>tails.tsv</c>: tail, kind, source; # comments),
+    /// once, when the pack is loaded.</summary>
+    public static void UseTails(string text)
+    {
+        var forms = text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(l => !l.StartsWith('#') && !l.StartsWith("tail\t", StringComparison.Ordinal))
+            .Select(l => l.Split('\t')[0].TrimEnd('\r'))
+            .Where(f => f.Length > 0 && TwoSetKorean.Decompose(f) is not null);
+        MoreTails = BuiltInTails.Concat(forms).Distinct().ToArray();
+        Tails = Particles.Concat(MoreTails).Distinct().ToArray();
+        TailSet = new HashSet<string>(Tails, StringComparer.Ordinal);
+        LongestTailKeys = Tails.Max(p => TwoSetKorean.Decompose(p)!.Count);
+    }
 
     /// <summary>Every way the end of <paramref name="typed"/> (the key buffer as US-typed text)
     /// reads as a particle (or, unless <paramref name="particlesOnly"/>, another tail), longest

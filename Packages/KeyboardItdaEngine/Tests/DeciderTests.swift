@@ -18,6 +18,7 @@ struct DeciderTests {
         var decider = Decider(korean: KeyModel(parsing: ko), english: KeyModel(parsing: en),
                               koreanWords: Lexicon(parsing: koWords), englishWords: Lexicon(parsing: enWords))
         decider.dictionaryParticleLike = Set((read("en.dict") ?? "").split(separator: "\n").map(String.init))
+        if let tails = read("tails.tsv") { JosaSplitter.useTails(parsing: tails) }
         decider.wordScore = read("score.tsv").flatMap(WordScore.init(parsing:))
         return decider
     }()
