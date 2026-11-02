@@ -430,7 +430,9 @@ public sealed class TypingSession
             Line.Type(Reading(word, screen) + trailing);
             PreviousWasKorean = screen == InputMode.Korean;
             var keys = ManualConversion.ConvertiblePiece(word, trailing) is var (p, _) ? p.ToLowerInvariant() : null;
-            var retyped = keys == edit.Keys && screen == edit.Screen;
+            // Never jamo kept as Korean (ㅕㄴㄷㄱ들이): typed again, that was trying it once more.
+            var retyped = keys == edit.Keys && screen == edit.Screen
+                          && !(screen == InputMode.Korean && Reading(word, screen).Any(Text.IsLoneJamo));
             if (retyped) effects.Learned.Add(Learn(edit.Keys, edit.Screen));
             effects.Note = new Note(screen, word.Length, null, retyped ? "고쳐 다시 침 (학습)" : "고치는 중", 0, false)
             {

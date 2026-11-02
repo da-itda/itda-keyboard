@@ -433,7 +433,9 @@ public struct TypingSession: Sendable {
             line.type(Self.reading(word, screen) + trailing)
             previousWasKorean = screen == .korean
             let keys = ManualConversion.convertiblePiece(of: word, trailing: trailing).map { $0.piece.lowercased() }
+            // Never jamo kept as Korean (ㅕㄴㄷㄱ들이): typed again, that was trying it once more.
             let retyped = keys == editing.keys && screen == editing.screen
+                && !(screen == .korean && Self.reading(word, screen).contains(where: ManualConversion.isLoneJamo))
             if retyped { effects.learned.append(learn(editing.keys, meant: editing.screen)) }
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil,
                                 reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false,

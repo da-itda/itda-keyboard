@@ -161,6 +161,17 @@ struct TypingSessionTests {
         #expect(fixed("clago", .english) == "침해 ")          // a Korean word whole
     }
 
+    /// A conversion gone back over and the same keys typed again teach the keys as typed, but
+    /// never jamo as Korean: ㅕㄴㄷㄱ들이 typed again is trying once more, not meaning it.
+    @Test func retypingJamoTeachesNothing() throws {
+        var session = try session()
+        var time = 0.0
+        #expect(type("useremfdl ", &session, mode: .korean, at: &time).first?.choices.first?.plan.insert == "user들이 ")
+        for _ in 0..<8 { time += 0.1; _ = session.key(.backspace, screen: .korean, inTerminal: true, at: time) }
+        _ = type("useremfdl ", &session, mode: .korean, at: &time)
+        #expect(session.learned["useremfdl"] == nil)
+    }
+
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
     @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
         var session = try session()
