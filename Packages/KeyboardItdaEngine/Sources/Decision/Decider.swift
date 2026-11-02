@@ -38,8 +38,14 @@ public struct Decider: Sendable {
         /// (English, by use); typed in the wrong mode, Korean switches by its 2nd key 45%,
         /// 3rd 74%, English 62% and 73% (`langpack early`, 2026-10-28).
         public var earlyOdds = 5.0
-        public var earlyFrom = 2
+        /// From the third key, and only on keys that start a word of the other language: from
+        /// the second, a Korean slip switched 26–47% of the time (그러나 typed rfjsk switched at
+        /// rf); now 6–11%, with as many words in the wrong mode switched while typed
+        /// (`langpack typos`, 2026-11-02).
+        public var earlyFrom = 3
         public var earlyUntil = 4
+        /// The first keys switch only when they start a word of the other language as well.
+        public var earlyNeedsStart = true
 
         public init() {}
     }
@@ -457,6 +463,20 @@ public struct Decider: Sendable {
         guard !learned.contains(where: { $0.value == screen && $0.key.hasPrefix(form) }),
               screen == .korean || !fixedEnglish.contains(where: { $0.hasPrefix(form) })
         else { return false }
+        // The keys must start a word of the other language too: a slip in Korean makes keys no
+        // Korean word starts with, but no English one either (대한 typed eoks, 그러나 rfjsk).
+        if thresholds.earlyNeedsStart {
+            switch screen {
+            case .korean:
+                guard commonEnglishStarts.anyWord(startingWith: form) || fixedEnglish.contains(where: { $0.hasPrefix(form) })
+                        || learned.contains(where: { $0.value == .english && $0.key.hasPrefix(form) })
+                else { return false }
+            case .english:
+                guard koreanStarts.anyWord(startingWith: Self.koreanKeys(word))
+                        || learned.contains(where: { $0.value == .korean && $0.key.hasPrefix(form) })
+                else { return false }
+            }
+        }
         return earlyOdds(word: word, screen: screen, bias: bias) >= thresholds.earlyOdds
     }
 

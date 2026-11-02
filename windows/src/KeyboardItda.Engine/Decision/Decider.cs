@@ -38,8 +38,13 @@ public sealed partial class Decider
         /// <summary>Switching from the first keys (<see cref="EarlyOdds"/>): from <c>EarlyFrom</c> to
         /// <c>EarlyUntil</c> keys, when the other language is this many times e (log odds) more likely to start so.</summary>
         public double EarlyOddsThreshold = 5.0;
-        public int EarlyFrom = 2;
+        /// <summary>From the third key, and only on keys that start a word of the other language: from the
+        /// second, a Korean slip switched 26–47% of the time (그러나 typed rfjsk switched at rf); now 6–11%,
+        /// with as many words in the wrong mode switched while typed (<c>langpack typos</c>, 2026-11-02).</summary>
+        public int EarlyFrom = 3;
         public int EarlyUntil = 4;
+        /// <summary>The first keys switch only when they start a word of the other language as well.</summary>
+        public bool EarlyNeedsStart = true;
 
         public Thresholds Copy() => (Thresholds)MemberwiseClone();
     }
@@ -417,6 +422,19 @@ public sealed partial class Decider
         var form = word.ToLowerInvariant();
         if (Learned.Any(pair => pair.Value == screen && pair.Key.StartsWith(form, StringComparison.Ordinal))) return false;
         if (screen == InputMode.English && FixedEnglish.Any(name => name.StartsWith(form, StringComparison.Ordinal))) return false;
+        // The keys must start a word of the other language too: a slip in Korean makes keys no Korean
+        // word starts with, but no English one either (대한 typed eoks, 그러나 rfjsk).
+        if (Limits.EarlyNeedsStart)
+        {
+            if (screen == InputMode.Korean
+                && !(CommonEnglishStarts.AnyWordStartingWith(form) || FixedEnglish.Any(name => name.StartsWith(form, StringComparison.Ordinal))
+                     || Learned.Any(pair => pair.Value == InputMode.English && pair.Key.StartsWith(form, StringComparison.Ordinal))))
+                return false;
+            if (screen == InputMode.English
+                && !(KoreanStarts.AnyWordStartingWith(KoreanListKeys(word))
+                     || Learned.Any(pair => pair.Value == InputMode.Korean && pair.Key.StartsWith(form, StringComparison.Ordinal))))
+                return false;
+        }
         return EarlyOdds(word, screen, bias) >= Limits.EarlyOddsThreshold;
     }
 

@@ -601,17 +601,35 @@ struct TypingSessionTests {
     }
 
     @Test func theWholeWordTakesBackAnEarlySwitch() throws {
-        // 쟈니즈 typed right: its first keys read as wis(dom), the whole word is Korean. Of
-        // the 40,000 commonest Korean words, only it and 쟈니 switch on the way at all.
+        // 쟈니즈 typed right: its first keys read as wis(dom), the whole word is Korean. With
+        // the switch from the third key no common Korean word switches on the way any more
+        // (2026-11-02); from the second, as before, this one did, and the space takes it back.
         var session = try session(whileTyping: true)
+        session.decider?.thresholds.earlyFrom = 2
         var time = 0.0
         let typed = typeFollowing("wislwm ", &session, from: .korean, at: &time)
         #expect(typed.conversions.first?.kind == .whileTyping)
         #expect(typed.shown == "쟈니즈 ")
     }
 
+    /// A slip in Korean makes keys no Korean word starts with, but no English word either:
+    /// 그러나 typed rfjsk (ㅡ left out) stays Korean while typed; English in Korean mode still
+    /// switches by its third key (`langpack typos`).
+    @Test func slipsInKoreanAreNotSwitchedWhileTyped() throws {
+        for keys in ["rfjsk", "eoks", "dln", "rdml"] {
+            var session = try session(whileTyping: true)
+            var time = 0.0
+            #expect(typeFollowing(keys + " ", &session, from: .korean, at: &time).conversions.allSatisfy { $0.kind != .whileTyping }, "\(keys)")
+        }
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        #expect(typeFollowing("this ", &session, from: .korean, at: &time).conversions.first?.kind == .whileTyping)
+    }
+
     @Test func switchingBackMidWordUndoesTheSwitchAndLearns() throws {
         var session = try session(whileTyping: true)
+        // si switches at its second key with the first-keys switch from the second key.
+        session.decider?.thresholds.earlyFrom = 2
         var time = 0.0
         var mode = InputMode.korean
         for character in "sid" {
