@@ -28,8 +28,9 @@ public static class ManualConversion
     /// (slackeh, 님차도); the decision engine knows when the head is English.</param>
     /// <param name="tailKeys">On an English screen, turn only this many keys at the end to Korean
     /// (claudezhemrk → claude코드가); the decision engine found where.</param>
+    /// <param name="headKeys">When split, where: the decision engine chose the head (video+로, not vid+대로).</param>
     public static ReplacementPlan? Plan(string word, string trailing, InputMode screen,
-                                        bool splitParticle = false, int? tailKeys = null)
+                                        bool splitParticle = false, int? tailKeys = null, int? headKeys = null)
     {
         if (ConvertiblePiece(word, trailing) is not var (piece, moved) || KeyStroke.Keys(piece) is not { } keys) return null;
         trailing = moved;
@@ -38,7 +39,10 @@ public static class ManualConversion
         // A capital off the seven double-jamo keys was typed for English (DNAdml → DNA의).
         var englishCapital = piece.Any(c => char.IsUpper(c) && !"QWERTOP".Contains(c));
         JosaSplit? split = splitParticle || korean.Any(Text.IsLoneJamo) || englishCapital
-            ? JosaSplitter.Candidates(piece).Cast<JosaSplit?>().FirstOrDefault()
+            // Where the engine chose, or before the longest particle (the other tails are the
+            // engine's call: 했어요 also ends Korean typed with a slip).
+            ? JosaSplitter.Candidates(piece, particlesOnly: headKeys is null).Where(c => headKeys is null || c.Head.Length == headKeys)
+                .Cast<JosaSplit?>().FirstOrDefault()
             : null;
 
         if (screen == InputMode.English && tailKeys is { } tail && tail < piece.Length
@@ -112,7 +116,7 @@ public static class ManualConversion
     {
         if (ConvertiblePiece(word, trailing) is not var (piece, moved)) return null;
         var inserted = Text.DropLast(plan.Insert, moved.Length);
-        if (JosaSplitter.Candidates(piece) is [var split, ..] && (inserted == split.Josa || inserted == split.Head + split.Josa))
+        if (JosaSplitter.Candidates(piece).Where(c => inserted == c.Josa || inserted == c.Head + c.Josa).Cast<JosaSplit?>().FirstOrDefault() is { } split)
             return (split.Head.ToLowerInvariant(), InputMode.English);
         return (piece.ToLowerInvariant(), plan.Target);
     }

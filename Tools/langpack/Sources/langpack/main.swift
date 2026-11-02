@@ -3,6 +3,7 @@ import KeyboardItdaEngine
 
 // langpack build <raw> <out> [--holdout]   raw word counts → LangPacks files
 // langpack eval  <pack> <raw>              decision accuracy on held-out words (spec 9.3)
+// langpack mixed <pack>                    English + Korean tail (cps가, commit했어요) by structure
 //
 // --holdout leaves every tenth English word out of the pack, so eval can measure English
 // words the engine has never seen. The shipped pack is built without it.
@@ -359,6 +360,8 @@ case "gen":
     try Generate.main(arguments: arguments)
 case "simulate":
     try Simulation.main(arguments: arguments)
+case "mixed":
+    try Mixed.main(arguments: arguments)
 case "replay":
     try Replay.main(arguments: arguments)
 case "try":

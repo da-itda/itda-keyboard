@@ -73,7 +73,8 @@ extension Decider {
         // `previous` is whether the word before was Korean; Korean is the other language
         // on an English screen.
         let otherIsKorean = typedEnglish
-        let split = JosaSplitter.candidates(typed: String(piece)).first
+        // The particles the score learned from, not the other tails added since.
+        let split = JosaSplitter.candidates(typed: String(piece), particlesOnly: true).first
         let splitKnown = split.map { englishWords.count($0.head.lowercased()) > 0 } ?? false
         return [
             1,

@@ -32,21 +32,46 @@ public static class JosaSplitter
         "으로써", "에선", "에게도", "한테도", "대로",
     ];
 
+    /// <summary>More of what Korean puts straight after an English word, beyond the particles: the
+    /// copula, 하다 and 되다 forms, noun suffixes. Taken only after an English head for sure
+    /// (<see cref="Decider"/>): their keys also end Korean words typed with a slip (ㅁ사합니다).</summary>
+    public static readonly string[] MoreTails =
+    [
+        // The copula on a noun (API야, Docker일까요).
+        "이야", "이면", "일까요", "이니까", "인지", "이거나", "이든", "이겠죠", "이잖아요",
+        // 하다 and 되다 on an English verb or noun, as Korean writers use them: commit했어요,
+        // deploy됐습니다, push해 주세요.
+        "하다", "해", "해요", "했다", "했어", "했어요", "했습니다", "합니다", "해서", "하면", "하는", "한", "할",
+        "해야", "해도", "해줘", "해주세요", "해봐", "했는데", "하니까", "할게요", "할까요", "했고", "하려면", "하려고",
+        "하기", "했던", "하게", "하면서", "하지", "하지만", "했지만", "하세요", "해야지", "하자", "할지", "했나요",
+        "되다", "돼", "돼요", "됐다", "됐어", "됐어요", "됐습니다", "됩니다", "되는", "된", "될", "되면", "돼서",
+        "되고", "되어", "되었다", "되었습니다", "되지", "되게", "됐는데", "되나요", "됐나요",
+        // Suffixes on a noun, alone and with a particle (user들이, admin님께, global화된).
+        "들", "님", "적", "적인", "적으로", "화", "화된", "용", "별", "상", "씩",
+        "들이", "들을", "들은", "들도", "들의", "들에게", "들한테", "님이", "님께", "님은", "님을", "님의",
+        "용으로", "별로", "상으로",
+    ];
+    /// <summary>Particles, then the other tails.</summary>
+    public static readonly string[] Tails = Particles.Concat(MoreTails).Distinct().ToArray();
+
     public static readonly HashSet<string> ParticleSet = new(Particles, StringComparer.Ordinal);
-    private static readonly int LongestParticleKeys = Particles.Max(p => TwoSetKorean.Decompose(p)!.Count);
+    private static readonly HashSet<string> TailSet = new(Tails, StringComparer.Ordinal);
+    public static bool IsMoreTail(string josa) => TailSet.Contains(josa) && !ParticleSet.Contains(josa);
+    private static readonly int LongestTailKeys = Tails.Max(p => TwoSetKorean.Decompose(p)!.Count);
 
     /// <summary>Every way the end of <paramref name="typed"/> (the key buffer as US-typed text)
-    /// reads as a particle, longest particle first. Empty when the word holds a digit,
-    /// <c>@</c>, <c>/</c> or other symbols, or when nothing would be left in front of the particle.</summary>
-    public static List<JosaSplit> Candidates(string typed)
+    /// reads as a particle (or, unless <paramref name="particlesOnly"/>, another tail), longest
+    /// first. Empty when the word holds a digit, <c>@</c>, <c>/</c> or other symbols, or when
+    /// nothing would be left in front of the particle.</summary>
+    public static List<JosaSplit> Candidates(string typed, bool particlesOnly = false)
     {
         var found = new List<JosaSplit>();
         if (SplittablePiece(typed) is not { } lastPiece || KeyStroke.Keys(lastPiece) is not { } keys) return found;
         // Leave at least one key of the piece in front of the particle.
-        for (var length = Math.Min(LongestParticleKeys, keys.Count - 1); length >= 1; length--)
+        for (var length = Math.Min(LongestTailKeys, keys.Count - 1); length >= 1; length--)
         {
             var reading = TwoSetKorean.Compose(keys.Skip(keys.Count - length));
-            if (!ParticleSet.Contains(reading)) continue;
+            if (!(particlesOnly ? ParticleSet : TailSet).Contains(reading)) continue;
             found.Add(new JosaSplit(Text.DropLast(typed, length), reading));
         }
         return found;

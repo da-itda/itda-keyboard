@@ -229,11 +229,12 @@ public sealed partial class Decider
             return new Verdict(null, Reason.NotALetterWord, 0);
         var splitParticle = false;
         int? tailKeys = null;
+        int? splitHead = null;
         var englishForm = piece.ToLowerInvariant();
         var koreanForm = TwoSetKorean.Compose(keys);
         var margin = Korean.Score(KeyModel.KoreanKeys(piece)) - English.Score(KeyModel.EnglishKeys(piece));
         Verdict Decide(bool convert, Reason reason) =>
-            new(convert ? ManualConversion.Plan(word, trailing, screen, splitParticle, tailKeys) : null, reason, margin);
+            new(convert ? ManualConversion.Plan(word, trailing, screen, splitParticle, tailKeys, splitHead) : null, reason, margin);
 
         if (Learned.TryGetValue(englishForm, out var meant)) return Decide(meant != screen, Reason.Learned);
         // Taught as English with Korean after it, or a word taught English with a particle after
@@ -298,9 +299,10 @@ public sealed partial class Decider
                          && koreanCount < Limits.CommonKorean && margin < Limits.WithWord && previousWasKorean != false
             ? MixedSplit(piece) : null;
         if ((broken || englishCapital) && english < Limits.CommonEnglish && !dictionaryWord
-            && JosaSplitter.Candidates(piece) is [var split, ..]
+            && PreferredSplit(piece) is { } split
             && (screen == InputMode.English || HeadCanBeEnglish(split.Head, previousWasKorean)))
         {
+            splitHead = split.Head.Length;
             var evidence = EnglishEvidence(split.Head);
             if (evidence == Evidence.Known) return Decide(true, Reason.Particle);
             // A head that only looks English: a listed word with a Korean word after it
@@ -316,11 +318,12 @@ public sealed partial class Decider
         // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
         // English head and a whole that is a word in neither list.
         if (!broken && !dictionaryWord && english < Limits.KnownEnglish && koreanCount < Limits.CommonKorean
-            && JosaSplitter.Candidates(piece) is [var listed, ..]
+            && PreferredSplit(piece) is { } listed
             && listed.Head.Length >= Limits.MinimumKeys && EnglishEvidence(listed.Head) == Evidence.Known
             && (screen == InputMode.English || EnglishMargin(listed.Head) > Limits.WithWord))
         {
             splitParticle = true;
+            splitHead = listed.Head.Length;
             return Decide(true, Reason.Particle);
         }
 
@@ -481,7 +484,7 @@ public sealed partial class Decider
             || (inTerminal && previousWasKorean is null) || KeyStroke.Keys(piece) is not { } keys)
             return false;
         // fb로, cm의: an English word or abbreviation with a particle, which the rules for those judge.
-        if (JosaSplitter.Candidates(piece) is [var split, ..]
+        if (JosaSplitter.Candidates(piece, particlesOnly: true) is [var split, ..]
             && (ShortEnglish.Contains(split.Head.ToLowerInvariant()) || EnglishEvidence(split.Head) == Evidence.Known))
             return false;
         return !TwoSetKorean.Compose(keys).Any(Text.IsLoneJamo);
@@ -724,12 +727,12 @@ public sealed partial class Decider
                          || (broken && (englishCount >= Limits.KnownEnglish || part.Text.Length <= 2
                                         || EnglishMargin(part.Text) > Limits.WithWord)))
                     english = true;
-                else if (broken && isLast && JosaSplitter.Candidates(part.Text) is [var j, ..]
+                else if (broken && isLast && JosaSplitter.Candidates(part.Text, particlesOnly: true) is [var j, ..]
                          && TwoSetKorean.Compose(KeyStroke.Keys(j.Head) ?? []).Any(Text.IsLoneJamo))
                     english = true;
                 else if (englishCount >= Limits.KnownEnglish) english = true;
                 else return null;
-                if (english && isLast && JosaSplitter.Candidates(part.Text) is [var josa, ..]
+                if (english && isLast && JosaSplitter.Candidates(part.Text, particlesOnly: true) is [var josa, ..]
                     && TwoSetKorean.Compose(KeyStroke.Keys(josa.Head) ?? []).Any(Text.IsLoneJamo))
                 {
                     // keyboard-itda가: the particle at the end stays Korean.
@@ -781,6 +784,40 @@ public sealed partial class Decider
             || JosaSplitter.Candidates(piece).Any(c => c.Head.Length >= 3 && EnglishEvidence(c.Head) == Evidence.Known);
     }
 
+    /// <summary>Where to split an English word from the Korean after it: before the tail whose head is
+    /// English for sure, the commonest such head first (video로, not vid대로); else before the longest
+    /// tail. The other tails (했어요, 들) take a head English for sure, of three keys or more, a whole
+    /// that is no Korean word (clago is 침해, not cla해) nor a listed English one, and a head that does not read as the start of
+    /// a Korean word slipped (ㅁ사합니다 for 감사합니다).</summary>
+    internal JosaSplit? PreferredSplit(string piece)
+    {
+        var wholeIsKorean = (KeyStroke.Keys(piece) is { } strokes && KoreanCount(TwoSetKorean.Compose(strokes)) >= Limits.CommonKorean)
+                            || EnglishWords.Count(piece.ToLowerInvariant()) >= Limits.KnownEnglish;  // or English (domingo is no domin해)
+        var candidates = JosaSplitter.Candidates(piece).Where(split =>
+            !JosaSplitter.IsMoreTail(split.Josa)
+            || (!wholeIsKorean && split.Head.Length >= 3 && EnglishEvidence(split.Head) == Evidence.Known && !ReadsAsSlippedKorean(split.Head)))
+            .ToList();
+        var known = candidates.Where(c => EnglishEvidence(c.Head) == Evidence.Known).ToList();
+        if (known.Count > 0)
+        {
+            var best = known[0];
+            foreach (var c in known.Skip(1))
+                // A tie keeps the longer tail, as the candidates come (Schreibmax라는, not Schreibmaxfk는).
+                if (EnglishWords.Count(c.Head.ToLowerInvariant()) > EnglishWords.Count(best.Head.ToLowerInvariant())) best = c;
+            return best;
+        }
+        return candidates.Count > 0 ? candidates[0] : null;
+    }
+
+    /// <summary>A head that reads, in Korean, as one consonant left over and whole syllables after it.</summary>
+    internal static bool ReadsAsSlippedKorean(string head)
+    {
+        if (KeyStroke.Keys(head) is not { } keys) return false;
+        var reading = TwoSetKorean.Compose(keys);
+        if (reading.Length < 2 || !Text.IsLoneJamo(reading[0]) || Text.IsVowelJamo(reading[0])) return false;
+        return !reading.Skip(1).Any(Text.IsLoneJamo);
+    }
+
     /// <summary>The keys of a word the person taught as English, when the rest is a particle after
     /// it (cps taught, cpsrk is cps가).</summary>
     private int? TaughtEnglishHead(string piece) =>
@@ -799,17 +836,17 @@ public sealed partial class Decider
         var form = piece.ToLowerInvariant();
         if (LearnedMixed.TryGetValue(form, out var taught)) return (taught, true);
         if (Learned.ContainsKey(form) || DictionaryParticleLike.Contains(form)) return null;
-        var candidates = JosaSplitter.Candidates(piece).Where(c => c.Head.Length >= 2).ToList();
-        if (candidates.Count == 0) return null;
-        var split = candidates[0];
-        switch (EnglishEvidence(split.Head))
+        JosaSplit? split = PreferredSplit(piece) is { Head.Length: >= 2 } preferred ? preferred
+            : JosaSplitter.Candidates(piece).Where(c => c.Head.Length >= 2).Cast<JosaSplit?>().FirstOrDefault();
+        if (split is not { } chosen) return null;
+        switch (EnglishEvidence(chosen.Head))
         {
-            case Evidence.Known: return (split.Head.Length, true);
-            case Evidence.Pattern: return (split.Head.Length, false);
+            case Evidence.Known: return (chosen.Head.Length, true);
+            case Evidence.Pattern: return (chosen.Head.Length, false);
             default:
-                if (KeyStroke.Keys(split.Head) is not { } keys || KoreanWords.Count(TwoSetKorean.Compose(keys)) >= Limits.CommonKorean)
+                if (KeyStroke.Keys(chosen.Head) is not { } keys || KoreanWords.Count(TwoSetKorean.Compose(keys)) >= Limits.CommonKorean)
                     return null;
-                return (split.Head.Length, false);
+                return (chosen.Head.Length, false);
         }
     }
 

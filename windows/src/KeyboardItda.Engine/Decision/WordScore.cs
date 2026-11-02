@@ -75,7 +75,8 @@ public sealed partial class Decider
         // `previousWasKorean` is whether the word before was Korean; Korean is the other
         // language on an English screen.
         var otherIsKorean = typedEnglish;
-        var split = JosaSplitter.Candidates(piece);
+        // The particles the score learned from, not the other tails added since.
+        var split = JosaSplitter.Candidates(piece, particlesOnly: true);
         var splitKnown = split.Count > 0 && EnglishWords.Count(split[0].Head.ToLowerInvariant()) > 0;
         return
         [

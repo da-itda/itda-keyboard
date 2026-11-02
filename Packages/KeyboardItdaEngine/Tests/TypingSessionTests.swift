@@ -143,6 +143,24 @@ struct TypingSessionTests {
         #expect(decider.verdict(word: "mm", trailing: " ", screen: .korean).plan == nil)
     }
 
+    /// The tail after an English word is any of Korean's: a particle, the copula, 하다 and 되다,
+    /// a noun suffix (docs/mixed-words.md). A slip in Korean, or a Korean word whole, is no
+    /// English with a tail.
+    @Test func everyKindOfKoreanTailAfterEnglish() throws {
+        let decider = try #require(DeciderTests.decider)
+        func fixed(_ keys: String, _ screen: InputMode) -> String? {
+            decider.verdict(word: keys, trailing: " ", screen: screen, previousWasKorean: true).plan
+                .map { plan in String(((screen == .korean ? TypingSession.reading(keys, .korean) : keys) + " ").dropLast(plan.deleteCount)) + plan.insert }
+        }
+        for (keys, meant) in [("commitgoTdjdy", "commit했어요"), ("deployehoTtmqslek", "deploy됐습니다"),
+                              ("pushgowntpdy", "push해주세요"), ("useremfdl", "user들이"), ("adminsla", "admin님"),
+                              ("apidPdy", "api예요"), ("videofh", "video로")] {
+            for screen in [InputMode.english, .korean] { #expect(fixed(keys, screen) == meant + " ", "\(keys) \(screen)") }
+        }
+        #expect(fixed("atkgkqslek", .korean) == nil)        // ㅁ사합니다: a slip
+        #expect(fixed("clago", .english) == "침해 ")          // a Korean word whole
+    }
+
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
     @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
         var session = try session()

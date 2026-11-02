@@ -107,6 +107,31 @@ public class MixedWordTests
         Assert.Null(Pack.Judge("mm", " ", InputMode.Korean).Plan);
     }
 
+    [Theory]
+    [InlineData("commitgoTdjdy", "commit했어요")]
+    [InlineData("deployehoTtmqslek", "deploy됐습니다")]
+    [InlineData("pushgowntpdy", "push해주세요")]
+    [InlineData("useremfdl", "user들이")]
+    [InlineData("adminsla", "admin님")]
+    [InlineData("apidPdy", "api예요")]
+    [InlineData("videofh", "video로")]
+    public void EveryKindOfKoreanTailAfterEnglish(string keys, string meant)
+    {
+        foreach (var screen in new[] { InputMode.English, InputMode.Korean })
+        {
+            var plan = Pack.Judge(keys, " ", screen, true).Plan!;
+            var shown = (screen == InputMode.Korean ? TypingSession.Reading(keys, InputMode.Korean) : keys) + " ";
+            Assert.Equal(meant + " ", shown[..^plan.DeleteCount] + plan.Insert);
+        }
+    }
+
+    [Fact]
+    public void SlipsAndKoreanWordsAreNoEnglishWithATail()
+    {
+        Assert.Null(Pack.Judge("atkgkqslek", " ", InputMode.Korean, true).Plan);
+        Assert.Equal("침해 ", Pack.Judge("clago", " ", InputMode.English, true).Plan?.Insert);
+    }
+
     [Fact]
     public void KoreanWithAParticleIsNotSplitBySwitch()
     {

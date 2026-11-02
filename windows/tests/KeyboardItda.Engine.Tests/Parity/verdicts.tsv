@@ -14534,8 +14534,8 @@ apffhs	 	ko	ko	1	0	흔한 단어	0					2.368531854
 vmffpdldj	'	ko	ko	0	0	흔한 단어	0					4.775909204
 vmffpdldj	'	ko	ko	0	1	흔한 단어	0					4.775909204
 xkqwoehlsek.	 	ko	ko	0	0	흔한 단어	0					4.450508755
-SKxpffpzhadyd	 	en	-	0	0	영어 대문자	0					4.527171725
-SKxpffpzhadyd	 	en	-	1	0	영어 대문자	0					4.527171725
+SKxpffpzhadyd	 	en	-	0	0	조사 분할	1	4	dyd 	용 	ko	4.527171725
+SKxpffpzhadyd	 	en	-	1	0	조사 분할	1	4	dyd 	용 	ko	4.527171725
 gbeowjsghkdpsms	 	en	ko	0	0	키 패턴	1	16	gbeowjsghkdpsms 	휴대전화에는 	ko	4.314862977
 gbeowjsghkdpsms	 	en	ko	0	1	키 패턴	1	16	gbeowjsghkdpsms 	휴대전화에는 	ko	4.314862977
 gbeowjsghkdp	 	en	en	0	0	사전 단어	1	13	gbeowjsghkdp 	휴대전화에 	ko	3.967086609
@@ -14553,7 +14553,7 @@ vmffpdldj	'	en	ko	0	0	모음 없는 키	1	10	vmffpdldj'	플레이어'	ko	4.77590
 vmffpdldj	'	en	ko	1	0	모음 없는 키	1	10	vmffpdldj'	플레이어'	ko	4.775909204
 xkqwoehlsek.	 	en	ko	0	0	사전 단어	1	13	xkqwoehlsek. 	탑재된다. 	ko	4.450508755
 xkqwoehlsek.	 	en	ko	0	1	사전 단어	1	13	xkqwoehlsek. 	탑재된다. 	ko	4.450508755
-SKxpffpzhadyd	 	ko	-	0	0	점수	1	6	나텔레콤용 	SKxpffpzhadyd 	en	4.527171725
+SKxpffpzhadyd	 	ko	-	0	0	조사 분할	1	6	나텔레콤용 	SKxpffpzha용 	ko	4.527171725
 CDMA2000	 	ko	ko	0	0	기호 낀 영어	1	7	ㅊ음2000 	CDMA2000 	en	0.000000000
 CDMA2000	 	ko	ko	1	0	기호 낀 영어	1	7	ㅊ음2000 	CDMA2000 	en	0.000000000
 1x	 	ko	en	0	0	기호 낀 영어	1	2	ㅌ 	x 	en	0.000000000

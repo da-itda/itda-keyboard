@@ -228,9 +228,10 @@ public struct Decider: Sendable {
         else { return Verdict(plan: nil, reason: .notALetterWord, margin: 0) }
         var splitParticle = false
         var tailKeys: Int?
+        var splitHead: Int?
         let plan = {
             ManualConversion.plan(word: word, trailing: trailing, screen: screen, splitParticle: splitParticle,
-                                  tailKeys: tailKeys)
+                                  tailKeys: tailKeys, headKeys: splitHead)
         }
         let englishForm = String(piece).lowercased()
         let koreanForm = TwoSetKorean.compose(keys)
@@ -321,8 +322,9 @@ public struct Decider: Sendable {
             && koreanCount < thresholds.commonKorean && margin < thresholds.withWord && previousWasKorean != false
             ? mixedSplit(piece) : nil
         if broken || englishCapital, english < thresholds.commonEnglish, !dictionaryWord,
-           let split = JosaSplitter.candidates(typed: String(piece)).first,
+           let split = preferredSplit(String(piece)),
            screen == .english || headCanBeEnglish(split.head, previousWasKorean: previousWasKorean) {
+            splitHead = split.head.count
             let evidence = englishEvidence(split.head)
             if evidence == .known { return verdict(true, .particle) }
             // A head that only looks English: a listed word with a Korean word after it
@@ -340,10 +342,11 @@ public struct Decider: Sendable {
         // Korean screen the head must also look English by its keys: 덱은 is not epr은.
         if !broken, !dictionaryWord, english < thresholds.knownEnglish,
            koreanCount < thresholds.commonKorean,
-           let split = JosaSplitter.candidates(typed: String(piece)).first,
+           let split = preferredSplit(String(piece)),
            split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,
            screen == .english || englishMargin(split.head) > thresholds.withWord {
             splitParticle = true
+            splitHead = split.head.count
             return verdict(true, .particle)
         }
 
@@ -546,7 +549,7 @@ public struct Decider: Sendable {
         else { return false }
         // fb로, cm의: an English word or abbreviation with a particle, which the rules for
         // those judge.
-        if let split = JosaSplitter.candidates(typed: String(piece)).first,
+        if let split = JosaSplitter.candidates(typed: String(piece), particlesOnly: true).first,
            shortEnglish.contains(split.head.lowercased()) || englishEvidence(split.head) == .known {
             return false
         }
@@ -798,7 +801,7 @@ public struct Decider: Sendable {
                                            || englishMargin(part.text) > thresholds.withWord)) {
                     // Broken and English-looking: a Korean typo is broken too.
                     english = true
-                } else if broken, isLast, let josa = JosaSplitter.candidates(typed: part.text).first,
+                } else if broken, isLast, let josa = JosaSplitter.candidates(typed: part.text, particlesOnly: true).first,
                           TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
                     english = true
                 } else if englishCount >= thresholds.knownEnglish {
@@ -806,7 +809,7 @@ public struct Decider: Sendable {
                 } else {
                     return nil
                 }
-                if english, isLast, let josa = JosaSplitter.candidates(typed: part.text).first,
+                if english, isLast, let josa = JosaSplitter.candidates(typed: part.text, particlesOnly: true).first,
                    TwoSetKorean.compose(KeyStroke.keys(typed: josa.head) ?? []).contains(where: ManualConversion.isLoneJamo) {
                     // keyboard-itda가: the particle at the end stays Korean.
                     out += josa.head + josa.josa
@@ -860,6 +863,38 @@ public struct Decider: Sendable {
             || JosaSplitter.candidates(typed: String(piece)).contains { $0.head.count >= 3 && englishEvidence($0.head) == .known }
     }
 
+    /// Where to split an English word from the Korean after it: before the tail whose head is
+    /// English for sure, the commonest such head first (video로, not vid대로); else before the
+    /// longest tail.
+    /// The other tails (했어요, 들) take a head English for sure, of three keys or more, and a
+    /// whole that is no Korean word (clago is 침해, not cla해) nor a listed English one.
+    /// Nor a head that reads, in Korean, as one consonant left over and whole syllables after
+    /// it: the start of a Korean word slipped (ㅁ사합니다 for 감사합니다); English typed in
+    /// Korean mode leaves vowels or more jamo over (메ㅑ, 채ㅡㅡㅑㅅ) or makes syllables only (첸).
+    func preferredSplit(_ piece: String) -> JosaSplit? {
+        let wholeIsKorean = KeyStroke.keys(typed: piece).map { koreanCount(TwoSetKorean.compose($0)) >= thresholds.commonKorean } ?? false
+            || englishWords.count(piece.lowercased()) >= thresholds.knownEnglish  // or English (domingo is no domin해)
+        let candidates = JosaSplitter.candidates(typed: piece).filter { split in
+            guard JosaSplitter.isMoreTail(split.josa) else { return true }
+            return !wholeIsKorean && split.head.count >= 3 && englishEvidence(split.head) == .known
+                && !Self.readsAsSlippedKorean(split.head)
+        }
+        // A tie keeps the longer tail, as the candidates come (Schreibmax라는, not Schreibmaxfk는).
+        var best: JosaSplit?
+        for split in candidates where englishEvidence(split.head) == .known {
+            if best == nil || englishWords.count(split.head.lowercased()) > englishWords.count(best!.head.lowercased()) { best = split }
+        }
+        return best ?? candidates.first
+    }
+
+    static func readsAsSlippedKorean(_ head: String) -> Bool {
+        guard let keys = KeyStroke.keys(typed: head) else { return false }
+        let reading = Array(TwoSetKorean.compose(keys))
+        guard reading.count >= 2, let first = reading.first, ManualConversion.isLoneJamo(first), !isVowelJamo(first)
+        else { return false }
+        return !reading.dropFirst().contains(where: ManualConversion.isLoneJamo)
+    }
+
     /// The keys of a word the person taught as English, when the rest is a particle after it
     /// (cps taught, cpsrk is cps가).
     private func taughtEnglishHead(_ piece: String) -> Int? {
@@ -877,7 +912,8 @@ public struct Decider: Sendable {
         let form = piece.lowercased()
         if let head = learnedMixed[form] { return (head, true) }
         guard learned[form] == nil, !dictionaryParticleLike.contains(form),
-              let split = JosaSplitter.candidates(typed: piece).first(where: { $0.head.count >= 2 })
+              let split = preferredSplit(piece).flatMap({ $0.head.count >= 2 ? $0 : nil })
+                ?? JosaSplitter.candidates(typed: piece).first(where: { $0.head.count >= 2 })
         else { return nil }
         switch englishEvidence(split.head) {
         case .known: return (split.head.count, true)

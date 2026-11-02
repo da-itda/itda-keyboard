@@ -35,8 +35,9 @@ public enum ManualConversion {
     ///     (slackeh, 님차도); the decision engine knows when the head is English.
     ///   - tailKeys: on an English screen, turn only this many keys at the end to Korean
     ///     (claudezhemrk → claude코드가); the decision engine found where.
+    ///   - headKeys: when split, where: the decision engine chose the head (video+로, not vid+대로)
     public static func plan(word: String, trailing: String, screen: InputMode,
-                            splitParticle: Bool = false, tailKeys: Int? = nil) -> ReplacementPlan? {
+                            splitParticle: Bool = false, tailKeys: Int? = nil, headKeys: Int? = nil) -> ReplacementPlan? {
         guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing),
               let keys = KeyStroke.keys(typed: piece)
         else { return nil }
@@ -45,7 +46,9 @@ public enum ManualConversion {
         // A capital off the seven double-jamo keys was typed for English (DNAdml → DNA의).
         let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
         let split = splitParticle || korean.contains(where: isLoneJamo) || englishCapital
-            ? JosaSplitter.candidates(typed: String(piece)).first
+            // Where the engine chose, or before the longest particle (the other tails are the
+            // engine's call: 했어요 also ends Korean typed with a slip).
+            ? JosaSplitter.candidates(typed: String(piece), particlesOnly: headKeys == nil).first { headKeys == nil || $0.head.count == headKeys }
             : nil
 
         if screen == .english, let tailKeys, tailKeys < piece.count,
@@ -134,8 +137,9 @@ public enum ManualConversion {
     public static func lesson(word: String, trailing: String, plan: ReplacementPlan) -> (keys: String, meant: InputMode)? {
         guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing) else { return nil }
         let inserted = String(plan.insert.dropLast(trailing.count))
-        if let split = JosaSplitter.candidates(typed: String(piece)).first,
-           inserted == split.josa || inserted == split.head + split.josa {
+        if let split = JosaSplitter.candidates(typed: String(piece)).first(where: {
+            inserted == $0.josa || inserted == $0.head + $0.josa
+        }) {
             return (split.head.lowercased(), .english)
         }
         return (piece.lowercased(), plan.target)
