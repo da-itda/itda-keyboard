@@ -85,6 +85,29 @@ public class MixedWordTests
     }
 
     [Fact]
+    public void MixedWordsGluedTogether()
+    {
+        var session = NewSession();
+        session.Learned["cps"] = InputMode.English;
+        var time = 0.0;
+        Assert.Equal("cps가 ", Type("cpsrk ", session, InputMode.Korean, ref time).First().Choices[0].Plan.Insert);
+        time += 0.2;
+        session.KeyPressed(TypingSession.Key.Backspace, InputMode.Korean, true, time);
+        Assert.Equal("cps를 ", Type("cpsfmf ", session, InputMode.Korean, ref time).First().Choices[0].Plan.Insert);
+        Assert.Equal("cps", TypingSession.WordEnding("- cps가첸", "")?.Keys);
+        Assert.Equal("xhdgo", TypingSession.WordEnding("통해 API를통해", "")?.Keys);
+        Assert.Equal("tkrhkfmf", TypingSession.WordEnding("사과를", "")?.Keys);
+    }
+
+    [Fact]
+    public void EnglishIsNotChatJamo()
+    {
+        Assert.Equal("command를 ", Pack.Judge("commandfmf", " ", InputMode.Korean).Plan?.Insert);
+        Assert.Null(Pack.Judge("gg", " ", InputMode.Korean).Plan);
+        Assert.Null(Pack.Judge("mm", " ", InputMode.Korean).Plan);
+    }
+
+    [Fact]
     public void KoreanWithAParticleIsNotSplitBySwitch()
     {
         var session = NewSession();

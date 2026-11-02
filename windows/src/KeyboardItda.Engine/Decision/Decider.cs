@@ -219,7 +219,9 @@ public sealed partial class Decider
                                bool inTerminal = false, bool afterClosing = false)
     {
         // ㅋㅋ, ㅠ_ㅠ, 개꿀잼ㅋㅋ, 감동.ㅠㅠ typed in Korean mode: chat, on purpose.
-        if (screen == InputMode.Korean && !Learned.ContainsKey(word.ToLowerInvariant()) && IsKoreanChat(word))
+        // Not an English word, or one with a particle, whose Korean reading only looks like a face
+        // (commandfmf is 채ㅡㅡ뭉를, command를).
+        if (screen == InputMode.Korean && !Learned.ContainsKey(word.ToLowerInvariant()) && IsKoreanChat(word) && !ReadsAsEnglish(word, trailing))
             return new Verdict(null, Reason.Chat, 0);
         if (!Learned.ContainsKey(word.ToLowerInvariant()) && TokenPlan(word, trailing, screen) is { } tokenPlan)
             return new Verdict(tokenPlan, Reason.Token, 0);
@@ -766,6 +768,17 @@ public sealed partial class Decider
         var kept = 0;
         while (kept < shown.Length && kept < outText.Length && shown[kept] == outText[kept]) kept++;
         return new ReplacementPlan(shown.Length - kept + trailing.Length, shown[kept..] + trailing, outText[kept..] + trailing, lastTarget);
+    }
+
+    /// <summary>Whether the word is English for sure (<see cref="EnglishEvidence"/>), alone or before a
+    /// particle, and reads as syllables too: ㅋㅋ, ㅠㅜ or mm alone stay faces.</summary>
+    private bool ReadsAsEnglish(string word, string trailing)
+    {
+        if (ManualConversion.ConvertiblePiece(word, trailing) is not var (piece, _) || KeyStroke.Keys(piece) is not { } keys
+            || TwoSetKorean.Compose(keys).All(Text.IsLoneJamo))
+            return false;
+        return (piece.Length >= 4 && EnglishEvidence(piece) == Evidence.Known)
+            || JosaSplitter.Candidates(piece).Any(c => c.Head.Length >= 3 && EnglishEvidence(c.Head) == Evidence.Known);
     }
 
     /// <summary>The keys of a word the person taught as English, when the rest is a particle after

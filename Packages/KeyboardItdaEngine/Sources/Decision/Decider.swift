@@ -215,7 +215,9 @@ public struct Decider: Sendable {
                             previousWasKorean: Bool? = nil, inTerminal: Bool = false,
                             afterClosing: Bool = false) -> Verdict {
         // ㅋㅋ, ㅠ_ㅠ, 개꿀잼ㅋㅋ, 감동.ㅠㅠ typed in Korean mode: chat, on purpose.
-        if screen == .korean, learned[word.lowercased()] == nil, Self.isKoreanChat(word) {
+        // Not an English word, or one with a particle, whose Korean reading only looks like a
+        // face (commandfmf is 채ㅡㅡ뭉를, command를).
+        if screen == .korean, learned[word.lowercased()] == nil, Self.isKoreanChat(word), !readsAsEnglish(word, trailing: trailing) {
             return Verdict(plan: nil, reason: .chat, margin: 0)
         }
         if learned[word.lowercased()] == nil, let plan = tokenPlan(word: word, trailing: trailing, screen: screen) {
@@ -845,6 +847,17 @@ public struct Decider: Sendable {
         return ReplacementPlan(deleteCount: shown.count - kept + trailing.count,
                                expectedOnScreen: String(shown.dropFirst(kept)) + trailing,
                                insert: String(out.dropFirst(kept)) + trailing, target: lastTarget)
+    }
+
+    /// Whether the word is English for sure (`englishEvidence`), alone or before a particle,
+    /// and reads as syllables too: ㅋㅋ, ㅠㅜ or mm alone stay faces.
+    private func readsAsEnglish(_ word: String, trailing: String) -> Bool {
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+              let keys = KeyStroke.keys(typed: piece),
+              TwoSetKorean.compose(keys).contains(where: { !ManualConversion.isLoneJamo($0) })
+        else { return false }
+        return (piece.count >= 4 && englishEvidence(String(piece)) == .known)
+            || JosaSplitter.candidates(typed: String(piece)).contains { $0.head.count >= 3 && englishEvidence($0.head) == .known }
     }
 
     /// The keys of a word the person taught as English, when the rest is a particle after it

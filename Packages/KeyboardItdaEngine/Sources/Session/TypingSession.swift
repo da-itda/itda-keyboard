@@ -402,7 +402,11 @@ public struct TypingSession: Sendable {
                                 result: shownWord + trailing, line: line.text)
             return effects
         }
-        if let editing {
+        // Only the space after a conversion taken back: a word glued on to it (cps가, then
+        // cpsfmf for cps를), not the conversion gone back over; it is judged as any word.
+        let gluedOn = lastAutomatic.map { $0.trailing == " " && backspacesSinceAutomatic == 1 } ?? false
+        let wasEditing = editing
+        if editing != nil {
             // Only the space after a word converted to English taken back, and a particle typed
             // on to it in English mode (cps, ⌫, rk): the particle is Korean (cps가).
             if let last = lastAutomatic, last.trailing == " ", last.plan.target == .english, backspacesSinceAutomatic == 1,
@@ -421,9 +425,11 @@ public struct TypingSession: Sendable {
                 effects.conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
                 return effects
             }
+            self.editing = nil
+        }
+        if let editing = wasEditing, !gluedOn {
             // Going back over a conversion: leave this word as typed. Typing the original
             // keys again says the conversion was wrong.
-            self.editing = nil
             line.type(Self.reading(word, screen) + trailing)
             previousWasKorean = screen == .korean
             let keys = ManualConversion.convertiblePiece(of: word, trailing: trailing).map { $0.piece.lowercased() }
@@ -1085,7 +1091,14 @@ public struct TypingSession: Sendable {
         // The caret in the middle of a word: what to convert is unclear.
         if trailing.isEmpty, let next = after.first, isHangul(next) || isLetter(next) { return nil }
         if isHangul(last) {
-            let run = String(text.reversed().prefix(while: isHangul).reversed())
+            var run = String(text.reversed().prefix(while: isHangul).reversed())
+            // Straight after English, a particle at its start goes with the English: in cps가첸
+            // the word is 첸.
+            if text.dropLast(run.count).last.map(isLetter) == true,
+               let particle = JosaSplitter.particles.filter({ run.hasPrefix($0) && run.count > $0.count })
+                   .max(by: { $0.count < $1.count }) {
+                run.removeFirst(particle.count)
+            }
             guard let keys = TwoSetKorean.decompose(run)?.typedText else { return nil }
             return (keys, .korean, trailing)
         }

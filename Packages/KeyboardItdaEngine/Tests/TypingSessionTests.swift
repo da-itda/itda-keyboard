@@ -118,6 +118,31 @@ struct TypingSessionTests {
         #expect(session.line.text == "cps가 ")
     }
 
+    /// Two of them glued together (cps가cps를): the space after the first taken back and the
+    /// second typed on is a word of its own, not a fix of the first; and the switch on the line
+    /// takes the word after the particle (첸, not 가첸).
+    @Test func mixedWordsGluedTogether() throws {
+        var session = try session()
+        session.learned["cps"] = .english
+        var time = 0.0
+        #expect(type("cpsrk ", &session, mode: .korean, at: &time).first?.choices.first?.plan.insert == "cps가 ")
+        time += 0.2
+        _ = session.key(.backspace, screen: .korean, inTerminal: true, at: time)
+        #expect(type("cpsfmf ", &session, mode: .korean, at: &time).first?.choices.first?.plan.insert == "cps를 ")
+        #expect(TypingSession.wordEnding("- cps가첸", after: "")?.keys == "cps")
+        #expect(TypingSession.wordEnding("통해 API를통해", after: "")?.keys == "xhdgo")
+        #expect(TypingSession.wordEnding("사과를", after: "")?.keys == "tkrhkfmf")
+    }
+
+    /// An English word whose Korean reading has ㅡㅡ in it is no face: commandfmf typed in
+    /// Korean mode is command를.
+    @Test func englishIsNotChatJamo() throws {
+        let decider = try #require(DeciderTests.decider)
+        #expect(decider.verdict(word: "commandfmf", trailing: " ", screen: .korean).plan?.insert == "command를 ")
+        #expect(decider.verdict(word: "gg", trailing: " ", screen: .korean).plan == nil)
+        #expect(decider.verdict(word: "mm", trailing: " ", screen: .korean).plan == nil)
+    }
+
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
     @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
         var session = try session()

@@ -396,7 +396,8 @@ public sealed class TypingSession
             };
             return effects;
         }
-        if (editing is { } edit)
+        var wasEditing = editing;
+        if (editing is not null)
         {
             // Only the space after a word converted to English taken back, and a particle typed
             // on to it in English mode (cps, ⌫, rk): the particle is Korean (cps가).
@@ -417,9 +418,15 @@ public sealed class TypingSession
                 effects.Conversion = MakeConversion(Kind.Automatic, [new Choice(screen, attach)], false);
                 return effects;
             }
+            editing = null;
+        }
+        // Only the space after a conversion taken back: a word glued on to it (cps가, then cpsfmf
+        // for cps를), not the conversion gone back over; it is judged as any word.
+        var gluedOn = lastAutomatic is { Trailing: " " } && backspacesSinceAutomatic == 1;
+        if (wasEditing is { } edit && !gluedOn)
+        {
             // Going back over a conversion: leave this word as typed. Typing the original keys
             // again says the conversion was wrong.
-            editing = null;
             Line.Type(Reading(word, screen) + trailing);
             PreviousWasKorean = screen == InputMode.Korean;
             var keys = ManualConversion.ConvertiblePiece(word, trailing) is var (p, _) ? p.ToLowerInvariant() : null;
@@ -1076,6 +1083,13 @@ public sealed class TypingSession
         {
             var start = text.Length;
             while (start > 0 && IsHangul(text[start - 1])) start--;
+            // Straight after English, a particle at its start goes with the English: in cps가첸 the
+            // word is 첸.
+            var run = text[start..];
+            if (start > 0 && Text.IsAsciiLetter(text[start - 1])
+                && JosaSplitter.Particles.Where(p => run.StartsWith(p, StringComparison.Ordinal) && run.Length > p.Length)
+                    .OrderByDescending(p => p.Length).FirstOrDefault() is { } particle)
+                start += particle.Length;
             if (TwoSetKorean.Decompose(text[start..]) is not { } strokes) return null;
             return (KeyStroke.TypedText(strokes), InputMode.Korean, trailing);
         }
