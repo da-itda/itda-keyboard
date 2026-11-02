@@ -151,10 +151,10 @@ private struct WordSettings: View {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(model.learnedList) { entry in
                                 HStack {
-                                    Text(entry.meant == .korean ? "한" : "A")
+                                    Text(entry.headKeys != nil ? "A한" : entry.meant == .korean ? "한" : "A")
                                         .font(.caption.bold())
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 16)
+                                        .frame(width: 22)
                                     Text(entry.reading)
                                     Text("· \(entry.other) 아님").font(.caption).foregroundStyle(.secondary)
                                     Spacer()

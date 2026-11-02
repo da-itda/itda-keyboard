@@ -64,6 +64,19 @@ public static class ManualConversion
                                    split is null ? InputMode.English : InputMode.Korean);
     }
 
+    /// <summary>The word as English up to <paramref name="headKeys"/> keys and Korean after them
+    /// (cpsrk or 첸가 is cps가), the whole piece retyped from either screen. Null when there is no
+    /// Korean part or no English one.</summary>
+    public static ReplacementPlan? MixedPlan(string word, string trailing, InputMode screen, int headKeys)
+    {
+        if (ConvertiblePiece(word, trailing) is not var (piece, moved) || headKeys <= 0 || headKeys >= piece.Length
+            || KeyStroke.Keys(piece) is not { } keys || KeyStroke.Keys(piece[headKeys..]) is not { } tail)
+            return null;
+        var shown = screen == InputMode.English ? piece : TwoSetKorean.Compose(keys);
+        return new ReplacementPlan(shown.Length + moved.Length, shown + moved,
+                                   piece[..headKeys] + TwoSetKorean.Compose(tail) + moved, InputMode.Korean);
+    }
+
     /// <summary>The letters a conversion may change, and the trailing text with any separators
     /// the word ended in (<c>dkssud.</c> is the word <c>dkssud</c> before a full stop). Digits part
     /// pieces too: in <c>17qnxj</c> only <c>qnxj</c> (부터) can change. Null when the word holds

@@ -71,24 +71,28 @@ public sealed class Typist : IDisposable
 
     /// <summary>What happened, for the development log and tests (no typed text unless asked).</summary>
     public event Action<string>? Logged;
-    /// <summary>The learned words changed (the switch taught one, or one was forgotten): save them.</summary>
-    public event Action<IReadOnlyDictionary<string, InputMode>>? LearnedChanged;
+    /// <summary>The learned words changed (the switch taught one, or one was forgotten): save them,
+    /// the words of one language and those English with Korean after it (how many keys stay English).</summary>
+    public event Action<IReadOnlyDictionary<string, InputMode>, IReadOnlyDictionary<string, int>>? LearnedChanged;
     /// <summary>Logs the keys of each word judged (development builds, as the Mac's DevTypingLog).</summary>
     public bool LogWords { get; set; }
 
     /// <summary>The words learned before, as saved.</summary>
-    public void Learn(IReadOnlyDictionary<string, InputMode> words)
+    public void Learn(IReadOnlyDictionary<string, InputMode> words, IReadOnlyDictionary<string, int>? mixed = null)
     {
-        lock (gate) foreach (var (keys, meant) in words) session.Learned[keys] = meant;
+        lock (gate)
+        {
+            foreach (var (keys, meant) in words) session.Learned[keys] = meant;
+            foreach (var (keys, head) in mixed ?? new Dictionary<string, int>()) session.LearnedMixed[keys] = head;
+        }
     }
 
-    public int LearnedCount { get { lock (gate) return session.Learned.Count; } }
+    public int LearnedCount { get { lock (gate) return session.Learned.Count + session.LearnedMixed.Count; } }
 
     public void ForgetLearned()
     {
-        Dictionary<string, InputMode> copy;
-        lock (gate) { session.Learned.Clear(); copy = new(session.Learned); }
-        LearnedChanged?.Invoke(copy);
+        lock (gate) { session.Learned.Clear(); session.LearnedMixed.Clear(); }
+        LearnedChanged?.Invoke(new Dictionary<string, InputMode>(), new Dictionary<string, int>());
     }
     /// <summary>Logs the screen around each conversion too (has typed text: tests only).</summary>
     public bool Verbose { get; set; }
@@ -353,12 +357,15 @@ public sealed class Typist : IDisposable
     /// <summary>Under the lock.</summary>
     private void CarryOut(TypingSession.Effects effects)
     {
-        foreach (var keys in effects.Forgotten) session.Learned.Remove(keys);
-        foreach (var (keys, meant) in effects.Learned) session.Learned[keys] = meant;
-        if (effects.Forgotten.Count > 0 || effects.Learned.Count > 0)
+        // One entry per word: a lesson of one kind takes the other's place.
+        foreach (var keys in effects.Forgotten) { session.Learned.Remove(keys); session.LearnedMixed.Remove(keys); }
+        foreach (var (keys, meant) in effects.Learned) { session.Learned[keys] = meant; session.LearnedMixed.Remove(keys); }
+        foreach (var (keys, head) in effects.LearnedMixed) { session.LearnedMixed[keys] = head; session.Learned.Remove(keys); }
+        if (effects.Forgotten.Count > 0 || effects.Learned.Count > 0 || effects.LearnedMixed.Count > 0)
         {
             var copy = new Dictionary<string, InputMode>(session.Learned);
-            jobs.Add(() => LearnedChanged?.Invoke(copy));
+            var mixed = new Dictionary<string, int>(session.LearnedMixed);
+            jobs.Add(() => LearnedChanged?.Invoke(copy, mixed));
         }
         if (effects.Note is { } note)
             Log($"단어 {(note.Screen == InputMode.Korean ? "한" : "영")} {note.Reason} {note.Margin:F2}{(note.Converted ? " → 변환" : "")}{(Verbose || LogWords ? $" {note.Word}" : "")}");

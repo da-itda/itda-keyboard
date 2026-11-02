@@ -80,6 +80,9 @@ public struct Decider: Sendable {
     public var englishWords: Lexicon
     /// Words the person fixed by hand, by their lowercased keys: the language they meant.
     public var learned: [String: InputMode] = [:]
+    /// Words fixed by hand into English with Korean after it (cpsrk or 첸가 into cps가), by
+    /// their lowercased keys: how many keys stay English.
+    public var learnedMixed: [String: Int] = [:]
     /// Two-key shell commands, converted in a terminal although they are short: ㅊㅇ there
     /// is `cd`. Only ones whose keys never read as Korean in use: not ㅅㄱ (tr, 수고) or
     /// ㄹㅇ (fd, 레알), nor rm (그) or du (여).
@@ -235,6 +238,12 @@ public struct Decider: Sendable {
         }
 
         if let meant = learned[englishForm] { return verdict(meant != screen, .learned) }
+        // Taught as English with Korean after it, or a word taught English with a particle
+        // after it: cps가 whether typed cpsrk or 첸가.
+        if let head = learnedMixed[englishForm] ?? taughtEnglishHead(String(piece)),
+           let mixed = ManualConversion.mixedPlan(word: word, trailing: trailing, screen: screen, headKeys: head) {
+            return Verdict(plan: mixed, reason: .learned, margin: margin)
+        }
         if fixedEnglish.contains(englishForm) { return verdict(screen == .korean, .installed) }
 
         let english = englishWords.count(englishForm)
@@ -836,6 +845,36 @@ public struct Decider: Sendable {
         return ReplacementPlan(deleteCount: shown.count - kept + trailing.count,
                                expectedOnScreen: String(shown.dropFirst(kept)) + trailing,
                                insert: String(out.dropFirst(kept)) + trailing, target: lastTarget)
+    }
+
+    /// The keys of a word the person taught as English, when the rest is a particle after it
+    /// (cps taught, cpsrk is cps가).
+    private func taughtEnglishHead(_ piece: String) -> Int? {
+        JosaSplitter.candidates(typed: piece)
+            .first { $0.head.count >= 2 && learned[$0.head.lowercased()] == .english }
+            .map(\.head.count)
+    }
+
+    /// Where the switch splits `piece` into English and a Korean particle (cpsrk is cps가),
+    /// and whether that is the likelier fix: taught so, or English for sure before the
+    /// particle (taught, a program's name, a listed word, capitals). One whose head only
+    /// looks English, or that is no Korean word either (cps, 첸), is offered after the whole
+    /// word flipped; a head that reads as a Korean word is never split (tkrhkfmf is 사과를).
+    public func particleSplit(_ piece: String) -> (headKeys: Int, first: Bool)? {
+        let form = piece.lowercased()
+        if let head = learnedMixed[form] { return (head, true) }
+        guard learned[form] == nil, !dictionaryParticleLike.contains(form),
+              let split = JosaSplitter.candidates(typed: piece).first(where: { $0.head.count >= 2 })
+        else { return nil }
+        switch englishEvidence(split.head) {
+        case .known: return (split.head.count, true)
+        case .pattern: return (split.head.count, false)
+        case .none:
+            guard let keys = KeyStroke.keys(typed: split.head),
+                  koreanWords.count(TwoSetKorean.compose(keys)) < thresholds.commonKorean
+            else { return nil }
+            return (split.head.count, false)
+        }
     }
 
     private enum Evidence { case none, pattern, known }

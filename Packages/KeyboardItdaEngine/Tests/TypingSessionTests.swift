@@ -61,6 +61,80 @@ struct TypingSessionTests {
         #expect(session.finished(back, carried: back.choices.first).correction == .withdrawn(.korean))
     }
 
+    /// English with a Korean particle straight after it (cps가) is one word to Korean
+    /// writers: typed all in one mode (cpsrk, 첸가), the switch offers it, learns it whole,
+    /// and the next time it comes out so by itself.
+    @Test func englishWithAParticleIsLearnedWhole() throws {
+        var session = try session()
+        session.learned["cps"] = .english
+        var time = 0.0
+        // A word taught English takes any particle after it, typed in either mode.
+        for mode in [InputMode.korean, .english] {
+            let converted = type("cpsrk ", &session, mode: mode, at: &time)
+            #expect(converted.first?.choices.first?.plan.insert == "cps가 ", "\(mode)")
+            time += 1
+        }
+        // Not taught: the switch goes round cps가, 첸가 and back as typed, and learns what it
+        // is left at.
+        session.learned = [:]
+        session.automatic = false
+        #expect(type("cpsrk", &session, mode: .english, at: &time).isEmpty)
+        func press(_ screen: InputMode) throws -> (String, TypingSession.Effects) {
+            time += 0.5
+            let conversion = try #require(session.switchPressed(at: time, inTerminal: true) { nil }.conversion)
+            let choice = try #require(conversion.choices.first { $0.screen == screen })
+            return (choice.plan.insert, session.finished(conversion, carried: choice))
+        }
+        let inserts = try [press(.english), press(.korean), press(.korean)]
+        #expect(Set(inserts.map(\.0)) == ["cps가", "cpsrk", "첸가"], "\(inserts.map(\.0))")
+        #expect(inserts.last?.0 == "cpsrk")
+        #expect(session.learned["cpsrk"] == nil && session.learnedMixed["cpsrk"] == nil)
+        // Once more round to cps가, and left there.
+        session.automatic = true
+        time += 1
+        #expect(type(" cpsrk", &session, mode: .english, at: &time).isEmpty)
+        var (insert, effects) = try press(.english)
+        if insert != "cps가" { (insert, effects) = try press(.korean) }
+        #expect(insert == "cps가")
+        #expect(effects.learnedMixed.map(\.keys) == ["cpsrk"])
+        #expect(session.learnedMixed["cpsrk"] == 3)
+        // From now on 첸가 is cps가 by itself.
+        time += 1
+        let next = type(" cpsrk ", &session, mode: .korean, at: &time)
+        #expect(next.last?.choices.first?.plan.insert == "cps가 ")
+    }
+
+    /// The space after a word converted to English taken back and a particle typed on in
+    /// English mode: the particle comes out Korean (cps, ⌫, rk is cps가).
+    @Test func particleTypedOnToAConvertedWordIsKorean() throws {
+        var session = try session()
+        session.learned["cps"] = .english
+        var time = 0.0
+        #expect(type("cps ", &session, mode: .korean, at: &time).first?.choices.first?.plan.insert == "cps ")
+        time += 0.2
+        _ = session.key(.backspace, screen: .english, inTerminal: true, at: time)
+        let particle = type("rk ", &session, mode: .english, at: &time)
+        #expect(particle.first?.choices.first?.plan.insert == "가 ")
+        #expect(session.line.text == "cps가 ")
+    }
+
+    /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
+    @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
+        var session = try session()
+        session.automatic = false
+        var time = 0.0
+        #expect(type("tkrhkfmf", &session, mode: .english, at: &time).isEmpty)
+        var inserts: [String] = []
+        for screen in [InputMode.english, .korean] {
+            time += 0.5
+            let conversion = try #require(session.switchPressed(at: time, inTerminal: true) { nil }.conversion)
+            let choice = try #require(conversion.choices.first { $0.screen == screen })
+            inserts.append(choice.plan.insert)
+            _ = session.finished(conversion, carried: choice)
+        }
+        #expect(inserts == ["사과를", "tkrhkfmf"])
+    }
+
     @Test func theScoreLeansWhereThePersonFixes() {
         var adaptation = Adaptation()
         let slot = Adaptation.slot(app: "app", kind: .text)

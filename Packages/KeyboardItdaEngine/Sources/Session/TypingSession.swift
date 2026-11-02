@@ -126,6 +126,9 @@ public struct TypingSession: Sendable {
         public var learned: [(keys: String, meant: InputMode)] = []
         /// Words to forget: a fix taken straight back.
         public var forgotten: [String] = []
+        /// Words learned as English with Korean after it, to be saved: the keys and how many
+        /// stay English. A word has one lesson: this one replaces one in `learned`.
+        public var learnedMixed: [(keys: String, headKeys: Int)] = []
         /// What a fix by hand says about the automatic decision here, for the place it was
         /// made in (`Adaptation`).
         public var correction: Correction?
@@ -141,12 +144,15 @@ public struct TypingSession: Sendable {
                 && a.checkSoon == b.checkSoon && a.forgotten == b.forgotten
                 && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
                 && a.correction == b.correction
+                && a.learnedMixed.map { "\($0.keys)\($0.headKeys)" } == b.learnedMixed.map { "\($0.keys)\($0.headKeys)" }
         }
     }
 
     public var decider: Decider?
     /// Words fixed by hand: the language meant, by lowercased keys.
     public var learned: [String: InputMode] = [:]
+    /// Words fixed by hand into English with Korean after it (cps가): how many keys stay English.
+    public var learnedMixed: [String: Int] = [:]
     public var automatic = true
     public var previewEnabled = true
     /// Show the other reading of the word being typed from its first key, whatever the
@@ -196,8 +202,11 @@ public struct TypingSession: Sendable {
     private var nextID = 0
     /// What each pending manual conversion acts on, to learn from once it is done, and
     /// whether the line has the word yet (a word still being typed is not in it).
-    private var pendingManual: [Int: (word: String, trailing: String, inLine: Bool, breaks: [Int], whole: Bool)] = [:]
+    private var pendingManual: [Int: (word: String, trailing: String, inLine: Bool, breaks: [Int], whole: Bool,
+                                      step: SwitchStep?)] = [:]
     private var pendingUndo: [Int: Automatic] = [:]
+    /// The rounds of forms a first press of the switch offered, by the mode each is for.
+    private var pendingRounds: [Int: [InputMode: [SwitchForm]]] = [:]
     public init(decider: Decider? = nil) {
         self.decider = decider
     }
@@ -394,6 +403,24 @@ public struct TypingSession: Sendable {
             return effects
         }
         if let editing {
+            // Only the space after a word converted to English taken back, and a particle typed
+            // on to it in English mode (cps, ⌫, rk): the particle is Korean (cps가).
+            if let last = lastAutomatic, last.trailing == " ", last.plan.target == .english, backspacesSinceAutomatic == 1,
+               screen == .english, word.allSatisfy({ $0.isASCII && $0.isLetter }), let keys = KeyStroke.keys(typed: word),
+               JosaSplitter.particles.contains(TwoSetKorean.compose(keys)) {
+                self.editing = nil
+                lastAutomatic = nil
+                let particle = TwoSetKorean.compose(keys)
+                let plan = ReplacementPlan(deleteCount: word.count + trailing.count, expectedOnScreen: word + trailing,
+                                           insert: particle + trailing, target: .korean)
+                line.type(particle + trailing)
+                previousWasKorean = true
+                effects.note = Note(screen: screen, keys: word.count, previousWasKorean: false, reason: "조사 이어 붙임",
+                                    margin: 0, converted: true, word: word, trailing: trailing, shown: word,
+                                    result: particle + trailing, line: line.text)
+                effects.conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
+                return effects
+            }
             // Going back over a conversion: leave this word as typed. Typing the original
             // keys again says the conversion was wrong.
             self.editing = nil
@@ -409,6 +436,7 @@ public struct TypingSession: Sendable {
             return effects
         }
         decider.learned = learned
+        decider.learnedMixed = learnedMixed
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
                                       previousWasKorean: previousWasKorean, inTerminal: inTerminal,
                                       afterClosing: wordAfterClosing)
@@ -519,13 +547,23 @@ public struct TypingSession: Sendable {
             return effects
         }
         lastAutomatic = nil
-        // The switch again with nothing typed since: the word goes back as it was.
+        // The switch again with nothing typed since: the next form of the word (cpsrk, cps가,
+        // 첸가), and from the last the word goes back as it was.
         if let done = lastSwitch, typedCount == done.typedCount {
             lastSwitch = nil
-            let back = ReplacementPlan(deleteCount: done.plan.insert.count, expectedOnScreen: done.plan.insert,
-                                       insert: done.plan.expectedOnScreen, target: done.screen)
-            let conversion = makeConversion(.manual, [Choice(screen: done.plan.target, plan: back)], knownScreen: true)
-            pendingManual[conversion.id] = (done.word, done.trailing, done.inLine, done.breaks, done.whole)
+            let conversion: Conversion
+            if let round = done.round {
+                let next = SwitchStep(forms: round.forms, at: (round.at + 1) % round.forms.count)
+                let from = round.forms[round.at]
+                conversion = makeConversion(.manual, [Choice(screen: from.mode, plan: from.plan(to: next.form))],
+                                            knownScreen: true)
+                pendingManual[conversion.id] = (done.word, done.trailing, done.inLine, done.breaks, done.whole, next)
+            } else {
+                let back = ReplacementPlan(deleteCount: done.plan.insert.count, expectedOnScreen: done.plan.insert,
+                                           insert: done.plan.expectedOnScreen, target: done.screen)
+                conversion = makeConversion(.manual, [Choice(screen: done.plan.target, plan: back)], knownScreen: true)
+                pendingManual[conversion.id] = (done.word, done.trailing, done.inLine, done.breaks, done.whole, nil)
+            }
             buffer.reset()
             effects.conversion = conversion
             return effects
@@ -550,15 +588,57 @@ public struct TypingSession: Sendable {
             effects.conversion = makeConversion(.manual, [], knownScreen: false)
             return effects
         }
+        var rounds: [InputMode: [SwitchForm]] = [:]
         let choices = [InputMode.english, .korean].compactMap { mode -> Choice? in
             if let only = target.screen, only != mode { return nil }
-            return Self.manualPlan(word: target.word, trailing: target.trailing, screen: mode, breaks: target.breaks)
-                .map { Choice(screen: mode, plan: $0) }
+            guard let flip = Self.manualPlan(word: target.word, trailing: target.trailing, screen: mode, breaks: target.breaks)
+            else { return nil }
+            guard let forms = switchRound(word: target.word, trailing: target.trailing, screen: mode, flip: flip)
+            else { return Choice(screen: mode, plan: flip) }
+            rounds[mode] = forms
+            return Choice(screen: mode, plan: forms[0].plan(to: forms[1]))
         }
         let conversion = makeConversion(.manual, choices, knownScreen: target.screen != nil)
-        pendingManual[conversion.id] = (target.word, target.trailing, target.inLine, target.breaks, whole)
+        pendingManual[conversion.id] = (target.word, target.trailing, target.inLine, target.breaks, whole, nil)
+        pendingRounds[conversion.id] = rounds
         effects.conversion = conversion
         return effects
+    }
+
+    /// A form the switch turns a word into: the text over the word's letters (and what
+    /// follows them), the mode it leaves the input source in, and, for English with Korean
+    /// after it, how many keys stay English.
+    struct SwitchForm: Equatable, Sendable {
+        let text: String
+        let mode: InputMode
+        let headKeys: Int?
+
+        func plan(to other: SwitchForm) -> ReplacementPlan {
+            ReplacementPlan(deleteCount: text.count, expectedOnScreen: text, insert: other.text, target: other.mode)
+        }
+    }
+
+    /// Where a press of the switch got to in a word's round of forms (0: back as typed).
+    struct SwitchStep: Equatable, Sendable {
+        let forms: [SwitchForm]
+        let at: Int
+        var form: SwitchForm { forms[at] }
+    }
+
+    /// For a word that may be English with a Korean particle (cpsrk, 첸가), the forms the
+    /// switch goes round: as typed, then the likelier of cps가 and the whole word flipped,
+    /// then the other. Nil for any other word: the switch flips it and back.
+    private func switchRound(word: String, trailing: String, screen: InputMode, flip: ReplacementPlan) -> [SwitchForm]? {
+        guard let decider, let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+              let particle = decider.particleSplit(String(piece)),
+              let mixed = ManualConversion.mixedPlan(word: word, trailing: trailing, screen: screen, headKeys: particle.headKeys),
+              // The flip already splits it (APIfmf is API를).
+              flip.insert != mixed.insert, flip.deleteCount == mixed.deleteCount
+        else { return nil }
+        let asTyped = SwitchForm(text: flip.expectedOnScreen, mode: screen, headKeys: nil)
+        let flipped = SwitchForm(text: flip.insert, mode: flip.target, headKeys: nil)
+        let split = SwitchForm(text: mixed.insert, mode: .korean, headKeys: particle.headKeys)
+        return particle.first ? [asTyped, split, flipped] : [asTyped, flipped, split]
     }
 
     /// How a Korean screen shows `piece`, the letters `word` ends with.
@@ -611,7 +691,9 @@ public struct TypingSession: Sendable {
             previousWasKorean = last.screen == .korean
             effects.correction = .wrong(last.screen)
         case .manual:
+            let rounds = pendingRounds.removeValue(forKey: conversion.id)
             guard let target = pendingManual.removeValue(forKey: conversion.id), let carried else { return effects }
+            let step = target.step ?? rounds?[carried.screen].map { SwitchStep(forms: $0, at: 1) }
             // The word being typed, flipped whole: the keys after it go on with it (SSH, then
             // eh, is SSH도; ㅔ flipped to p, then ro, is pro).
             let continues = !target.inLine && Self.flipsWhole(word: target.word, plan: carried.plan, screen: carried.screen)
@@ -622,9 +704,12 @@ public struct TypingSession: Sendable {
             } else {
                 line.type(carried.plan.insert)
             }
-            lastSwitch = (carried.plan, carried.screen, target.word, target.trailing, target.inLine, target.breaks,
-                          target.whole, typedCount)
+            // Typed into the line now, unless it went on as the word being typed.
+            lastSwitch = (carried.plan, carried.screen, target.word, target.trailing, target.inLine || !continues,
+                          target.breaks, target.whole, typedCount, step)
             previousWasKorean = carried.plan.target == .korean
+            if let step { return learnRound(step, word: target.word, trailing: target.trailing, whole: target.whole,
+                                            screen: carried.screen, effects: effects) }
             guard let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan)
             else { return effects }
             // The same word switched straight back: the first switch was a mistake, so
@@ -654,7 +739,8 @@ public struct TypingSession: Sendable {
             // switch while typing is the first keys' call, not the word's.
             let missed = target.whole && !takesBackSwitchWhileTyping
             if missed { effects.correction = .missed(carried.screen) }
-            lastManual = (lesson.keys, learned[lesson.keys], typedCount, taught, carried.screen, missed)
+            lastManual = (lesson.keys, learned[lesson.keys], learnedMixed[lesson.keys], typedCount, taught, false,
+                          carried.screen, missed)
             if taught { effects.learned.append(learn(lesson.keys, meant: lesson.meant)) }
         }
         return effects
@@ -662,8 +748,53 @@ public struct TypingSession: Sendable {
 
     /// The last switch by hand, for taking it straight back: the word's keys, what was
     /// learned for it before, the key count then, and whether it taught anything.
-    private var lastManual: (keys: String, before: InputMode?, typedCount: Int, taught: Bool, screen: InputMode,
-                             countedMiss: Bool)?
+    private var lastManual: (keys: String, before: InputMode?, beforeMixed: Int?, typedCount: Int, taught: Bool,
+                             taughtMixed: Bool, screen: InputMode, countedMiss: Bool)?
+
+    /// What a press in a word's round teaches: the form it got to, learned for the word's
+    /// keys (cps가 for cpsrk), in place of what the press before taught; back as typed, the
+    /// word is as it was before the round.
+    private mutating func learnRound(_ step: SwitchStep, word: String, trailing: String, whole: Bool,
+                                     screen: InputMode, effects: Effects) -> Effects {
+        var effects = effects
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing) else { return effects }
+        let keys = piece.lowercased()
+        let now = (meant: learned[keys], mixed: learnedMixed[keys])
+        var before = now
+        var countedMiss = false
+        var firstScreen = screen
+        if let last = lastManual, last.keys == keys, typedCount == last.typedCount {
+            before = (last.before, last.beforeMixed)
+            countedMiss = last.countedMiss
+            firstScreen = last.screen
+        }
+        // What the word is learned as after this press: as before the round, or the form got to.
+        var after = before
+        let taught = step.at != 0 && whole && keys.count >= 2
+        if taught {
+            after = step.form.headKeys.map { (nil, $0) } ?? (step.form.mode, nil)
+        }
+        learned[keys] = after.meant
+        learnedMixed[keys] = after.mixed
+        // Only what changed, as one lesson: the app keeps one entry per word.
+        if after.meant != now.meant || after.mixed != now.mixed {
+            if let head = after.mixed { effects.learnedMixed.append((keys, head)) }
+            else if let meant = after.meant { effects.learned.append((keys, meant)) }
+            else { effects.forgotten.append(keys) }
+        }
+        guard step.at != 0 else {
+            lastManual = nil
+            if countedMiss { effects.correction = .withdrawn(firstScreen) }
+            return effects
+        }
+        // A whole word left as typed and switched by hand was a miss here, once a round.
+        if whole, !countedMiss {
+            countedMiss = true
+            effects.correction = .missed(screen)
+        }
+        lastManual = (keys, before.meant, before.mixed, typedCount, taught, step.form.headKeys != nil, firstScreen, countedMiss)
+        return effects
+    }
 
     /// Learned words that would not be learned now (from before the rule, or a ⌘-click
     /// taken for the switch): 것은 kept English, aside turned to ㅁ냥ㄷ.
@@ -673,6 +804,11 @@ public struct TypingSession: Sendable {
             // A key on its own (ㅠ kept as b), or two keys that are a common Korean word kept
             // English (개 as ro): parts of words switched on the way.
             if keys.count < 2 { return keys }
+            // A word taught English with a particle after it, kept whole (첸가 or cpsrk from
+            // before the switch offered cps가): the taught word and the particle decide it.
+            if JosaSplitter.candidates(typed: keys).contains(where: { $0.head.count >= 2 && learned[$0.head] == .english }) {
+                return keys
+            }
             if meant == .english, keys.count <= 2, isCommon(keys, convertedTo: .korean) { return keys }
             return makesAWord(keys, meant: meant, insert: insert) ? nil : keys
         }
@@ -699,7 +835,7 @@ public struct TypingSession: Sendable {
     /// The last switch by hand, for the switch again to take back: what it did, the mode the
     /// word was in, the word, and the key count when it was done.
     private var lastSwitch: (plan: ReplacementPlan, screen: InputMode, word: String, trailing: String, inLine: Bool,
-                             breaks: [Int], whole: Bool, typedCount: Int)?
+                             breaks: [Int], whole: Bool, typedCount: Int, round: SwitchStep?)?
     /// The word typed from its start: not keys that went on from a switch of input source.
     private var wordIsWhole = true
     /// The input source was switched in the middle of a word: the next keys go on with it.
@@ -763,6 +899,7 @@ public struct TypingSession: Sendable {
               buffer.breaks.isEmpty, buffer.current.allSatisfy({ $0.isASCII && $0.isLetter }), let screen, var decider
         else { surelyRun = 0; return nil }
         decider.learned = learned
+        decider.learnedMixed = learnedMixed
         let word = buffer.current
         let sure = decider.surelyOtherLanguage(word: word, screen: screen, previousWasKorean: previousWasKorean,
                                                inTerminal: inTerminal)
@@ -836,6 +973,7 @@ public struct TypingSession: Sendable {
               KeyStroke.keys(typed: piece) != nil
         else { previewRun = 0; mistypedRun = 0; return nil }
         decider.learned = learned
+        decider.learnedMixed = learnedMixed
         let verdict = decider.verdict(word: current, trailing: " ", screen: screen,
                                       previousWasKorean: previousWasKorean, inTerminal: inTerminal)
         let onScreen = screen == .english ? String(piece) : Self.koreanPiece(current, piece: piece, breaks: buffer.breaks)

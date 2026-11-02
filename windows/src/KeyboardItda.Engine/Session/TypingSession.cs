@@ -128,6 +128,9 @@ public sealed class TypingSession
         public List<(string Keys, InputMode Meant)> Learned { get; } = [];
         /// <summary>Words to forget: a fix taken straight back.</summary>
         public List<string> Forgotten { get; } = [];
+        /// <summary>Words learned as English with Korean after it, to be saved: the keys and how
+        /// many stay English. A word has one lesson: this one replaces one in <see cref="Learned"/>.</summary>
+        public List<(string Keys, int HeadKeys)> LearnedMixed { get; } = [];
         /// <summary>What a fix by hand says about the automatic decision here.</summary>
         public Correction? Correction { get; set; }
         /// <summary>Hide the label now.</summary>
@@ -139,6 +142,8 @@ public sealed class TypingSession
     public Decider? Decider { get; set; }
     /// <summary>Words fixed by hand: the language meant, by lowercased keys.</summary>
     public Dictionary<string, InputMode> Learned { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Words fixed by hand into English with Korean after it (cps가): how many keys stay English.</summary>
+    public Dictionary<string, int> LearnedMixed { get; set; } = new(StringComparer.Ordinal);
     public bool Automatic { get; set; } = true;
     public bool PreviewEnabled { get; set; } = true;
     /// <summary>Show the other reading of the word being typed from its first key, whatever the engine thinks of it.</summary>
@@ -176,9 +181,11 @@ public sealed class TypingSession
     private int mistypedRun;
     private int nextID;
 
-    private sealed record PendingManual(string Word, string Trailing, bool InLine, List<int> Breaks, bool Whole);
+    private sealed record PendingManual(string Word, string Trailing, bool InLine, List<int> Breaks, bool Whole, SwitchStep? Step = null);
     private readonly Dictionary<int, PendingManual> pendingManual = [];
     private readonly Dictionary<int, AutomaticRecord> pendingUndo = [];
+    /// <summary>The rounds of forms a first press of the switch offered, by the mode each is for.</summary>
+    private readonly Dictionary<int, Dictionary<InputMode, List<SwitchForm>>> pendingRounds = [];
 
     public TypingSession(Decider? decider = null) => Decider = decider;
 
@@ -188,6 +195,7 @@ public sealed class TypingSession
     {
         if (Decider is null) return null;
         Decider.Learned = Learned;
+        Decider.LearnedMixed = LearnedMixed;
         return Decider;
     }
 
@@ -390,6 +398,25 @@ public sealed class TypingSession
         }
         if (editing is { } edit)
         {
+            // Only the space after a word converted to English taken back, and a particle typed
+            // on to it in English mode (cps, ⌫, rk): the particle is Korean (cps가).
+            if (lastAutomatic is { Trailing: " " } converted && converted.Plan.Target == InputMode.English && backspacesSinceAutomatic == 1
+                && screen == InputMode.English && word.All(Text.IsAsciiLetter) && KeyStroke.Keys(word) is { } particleKeys
+                && JosaSplitter.ParticleSet.Contains(TwoSetKorean.Compose(particleKeys)))
+            {
+                editing = null;
+                lastAutomatic = null;
+                var particle = TwoSetKorean.Compose(particleKeys);
+                var attach = new ReplacementPlan(word.Length + trailing.Length, word + trailing, particle + trailing, InputMode.Korean);
+                Line.Type(particle + trailing);
+                PreviousWasKorean = true;
+                effects.Note = new Note(screen, word.Length, false, "조사 이어 붙임", 0, true)
+                {
+                    Word = word, Trailing = trailing, Shown = word, Result = particle + trailing, Line = Line.Text,
+                };
+                effects.Conversion = MakeConversion(Kind.Automatic, [new Choice(screen, attach)], false);
+                return effects;
+            }
             // Going back over a conversion: leave this word as typed. Typing the original keys
             // again says the conversion was wrong.
             editing = null;
@@ -510,13 +537,25 @@ public sealed class TypingSession
             return effects;
         }
         lastAutomatic = null;
-        // The switch again with nothing typed since: the word goes back as it was.
+        // The switch again with nothing typed since: the next form of the word (cpsrk, cps가,
+        // 첸가), and from the last the word goes back as it was.
         if (lastSwitch is { } done && TypedCount == done.TypedCount)
         {
             lastSwitch = null;
-            var back = new ReplacementPlan(done.Plan.Insert.Length, done.Plan.Insert, done.Plan.ExpectedOnScreen, done.Screen);
-            var conversion = MakeConversion(Kind.Manual, [new Choice(done.Plan.Target, back)], true);
-            pendingManual[conversion.Id] = new PendingManual(done.Word, done.Trailing, done.InLine, done.Breaks, done.Whole);
+            Conversion conversion;
+            if (done.Round is { } round)
+            {
+                var next = new SwitchStep(round.Forms, (round.At + 1) % round.Forms.Count);
+                var from = round.Form;
+                conversion = MakeConversion(Kind.Manual, [new Choice(from.Mode, from.PlanTo(next.Form))], true);
+                pendingManual[conversion.Id] = new PendingManual(done.Word, done.Trailing, done.InLine, done.Breaks, done.Whole, next);
+            }
+            else
+            {
+                var back = new ReplacementPlan(done.Plan.Insert.Length, done.Plan.Insert, done.Plan.ExpectedOnScreen, done.Screen);
+                conversion = MakeConversion(Kind.Manual, [new Choice(done.Plan.Target, back)], true);
+                pendingManual[conversion.Id] = new PendingManual(done.Word, done.Trailing, done.InLine, done.Breaks, done.Whole);
+            }
             Buffer.Reset();
             effects.Conversion = conversion;
             return effects;
@@ -550,15 +589,57 @@ public sealed class TypingSession
             return effects;
         }
         var choices = new List<Choice>();
+        var rounds = new Dictionary<InputMode, List<SwitchForm>>();
         foreach (var mode in new[] { InputMode.English, InputMode.Korean })
         {
             if (t.Screen is { } only && only != mode) continue;
-            if (ManualPlan(t.Word, t.Trailing, mode, t.Breaks) is { } plan) choices.Add(new Choice(mode, plan));
+            if (ManualPlan(t.Word, t.Trailing, mode, t.Breaks) is not { } plan) continue;
+            if (SwitchRound(t.Word, t.Trailing, mode, plan) is { } forms)
+            {
+                rounds[mode] = forms;
+                choices.Add(new Choice(mode, forms[0].PlanTo(forms[1])));
+            }
+            else
+            {
+                choices.Add(new Choice(mode, plan));
+            }
         }
         var manual = MakeConversion(Kind.Manual, choices, t.Screen is not null);
         pendingManual[manual.Id] = new PendingManual(t.Word, t.Trailing, t.InLine, t.Breaks, whole);
+        pendingRounds[manual.Id] = rounds;
         effects.Conversion = manual;
         return effects;
+    }
+
+    /// <summary>A form the switch turns a word into: the text over the word's letters (and what
+    /// follows them), the mode it leaves the input method in, and, for English with Korean after
+    /// it, how many keys stay English.</summary>
+    internal sealed record SwitchForm(string Text, InputMode Mode, int? HeadKeys)
+    {
+        public ReplacementPlan PlanTo(SwitchForm other) => new(Text.Length, Text, other.Text, other.Mode);
+    }
+
+    /// <summary>Where a press of the switch got to in a word's round of forms (0: back as typed).</summary>
+    internal sealed record SwitchStep(List<SwitchForm> Forms, int At)
+    {
+        public SwitchForm Form => Forms[At];
+    }
+
+    /// <summary>For a word that may be English with a Korean particle (cpsrk, 첸가), the forms the
+    /// switch goes round: as typed, then the likelier of cps가 and the whole word flipped, then
+    /// the other. Null for any other word: the switch flips it and back.</summary>
+    private List<SwitchForm>? SwitchRound(string word, string trailing, InputMode screen, ReplacementPlan flip)
+    {
+        if (Current() is not { } decider || ManualConversion.ConvertiblePiece(word, trailing) is not var (piece, _)
+            || decider.ParticleSplit(piece) is not var (headKeys, first)
+            || ManualConversion.MixedPlan(word, trailing, screen, headKeys) is not { } mixed
+            // The flip already splits it (APIfmf is API를).
+            || flip.Insert == mixed.Insert || flip.DeleteCount != mixed.DeleteCount)
+            return null;
+        var asTyped = new SwitchForm(flip.ExpectedOnScreen, screen, null);
+        var flipped = new SwitchForm(flip.Insert, flip.Target, null);
+        var split = new SwitchForm(mixed.Insert, InputMode.Korean, headKeys);
+        return first ? [asTyped, split, flipped] : [asTyped, flipped, split];
     }
 
     /// <summary>How a Korean screen shows <paramref name="piece"/>, the letters <paramref name="word"/> ends with.</summary>
@@ -620,15 +701,19 @@ public sealed class TypingSession
             }
             case Kind.Manual:
             {
+                pendingRounds.Remove(conversion.Id, out var rounds);
                 if (!pendingManual.Remove(conversion.Id, out var target) || carried is null) return effects;
+                var step = target.Step ?? (rounds is not null && rounds.TryGetValue(carried.Screen, out var forms) ? new SwitchStep(forms, 1) : null);
                 // The word being typed, flipped whole: the keys after it go on with it.
                 var continues = !target.InLine && FlipsWhole(target.Word, carried.Plan, carried.Screen);
                 if (continues) Buffer.Restart(target.Word);
                 else if (target.InLine) Line.ReplaceBeforeCaret(carried.Plan.DeleteCount, carried.Plan.Insert);
                 else Line.Type(carried.Plan.Insert);
-                lastSwitch = new SwitchRecord(carried.Plan, carried.Screen, target.Word, target.Trailing, target.InLine,
-                                              target.Breaks, target.Whole, TypedCount);
+                // Typed into the line now, unless it went on as the word being typed.
+                lastSwitch = new SwitchRecord(carried.Plan, carried.Screen, target.Word, target.Trailing, target.InLine || !continues,
+                                              target.Breaks, target.Whole, TypedCount, step);
                 PreviousWasKorean = carried.Plan.Target == InputMode.Korean;
+                if (step is not null) return LearnRound(step, target.Word, target.Trailing, target.Whole, carried.Screen, effects);
                 if (ManualConversion.Lesson(target.Word, target.Trailing, carried.Plan) is not var (lessonKeys, lessonMeant)) return effects;
                 // The same word switched straight back: the first switch was a mistake, so
                 // whatever it taught goes, and the word is as it was.
@@ -655,6 +740,7 @@ public sealed class TypingSession
                 var missed = target.Whole && !takesBackSwitchWhileTyping;
                 if (missed) effects.Correction = new Correction(CorrectionKind.Missed, carried.Screen);
                 lastManual = new ManualRecord(lessonKeys, Learned.TryGetValue(lessonKeys, out var had) ? had : null,
+                                              LearnedMixed.TryGetValue(lessonKeys, out var hadMixed) ? hadMixed : null,
                                               TypedCount, taught, carried.Screen, missed);
                 if (taught) effects.Learned.Add(Learn(lessonKeys, lessonMeant));
                 break;
@@ -663,7 +749,55 @@ public sealed class TypingSession
         return effects;
     }
 
-    private sealed record ManualRecord(string Keys, InputMode? Before, int TypedCount, bool Taught, InputMode Screen, bool CountedMiss);
+    private sealed record ManualRecord(string Keys, InputMode? Before, int? BeforeMixed, int TypedCount, bool Taught, InputMode Screen,
+                                       bool CountedMiss);
+
+    /// <summary>What a press in a word's round teaches: the form it got to, learned for the word's
+    /// keys (cps가 for cpsrk), in place of what the press before taught; back as typed, the word is
+    /// as it was before the round.</summary>
+    private Effects LearnRound(SwitchStep step, string word, string trailing, bool whole, InputMode screen, Effects effects)
+    {
+        if (ManualConversion.ConvertiblePiece(word, trailing) is not var (piece, _)) return effects;
+        var keys = piece.ToLowerInvariant();
+        (InputMode? Meant, int? Mixed) now = (Learned.TryGetValue(keys, out var meant) ? meant : null,
+                                              LearnedMixed.TryGetValue(keys, out var head) ? head : null);
+        var before = now;
+        var countedMiss = false;
+        var firstScreen = screen;
+        if (lastManual is { } last && last.Keys == keys && TypedCount == last.TypedCount)
+        {
+            before = (last.Before, last.BeforeMixed);
+            countedMiss = last.CountedMiss;
+            firstScreen = last.Screen;
+        }
+        // What the word is learned as after this press: as before the round, or the form got to.
+        var after = before;
+        var taught = step.At != 0 && whole && keys.Length >= 2;
+        if (taught) after = step.Form.HeadKeys is { } keep ? (null, keep) : (step.Form.Mode, null);
+        if (after.Meant is { } m) Learned[keys] = m; else Learned.Remove(keys);
+        if (after.Mixed is { } k) LearnedMixed[keys] = k; else LearnedMixed.Remove(keys);
+        // Only what changed, as one lesson: the app keeps one entry per word.
+        if (after != now)
+        {
+            if (after.Mixed is { } keptKeys) effects.LearnedMixed.Add((keys, keptKeys));
+            else if (after.Meant is { } language) effects.Learned.Add((keys, language));
+            else effects.Forgotten.Add(keys);
+        }
+        if (step.At == 0)
+        {
+            lastManual = null;
+            if (countedMiss) effects.Correction = new Correction(CorrectionKind.Withdrawn, firstScreen);
+            return effects;
+        }
+        // A whole word left as typed and switched by hand was a miss here, once a round.
+        if (whole && !countedMiss)
+        {
+            countedMiss = true;
+            effects.Correction = new Correction(CorrectionKind.Missed, screen);
+        }
+        lastManual = new ManualRecord(keys, before.Meant, before.Mixed, TypedCount, taught, firstScreen, countedMiss);
+        return effects;
+    }
 
     /// <summary>The last switch by hand, for taking it straight back.</summary>
     private ManualRecord? lastManual;
@@ -677,6 +811,14 @@ public sealed class TypingSession
             var insert = meant == InputMode.Korean ? Reading(keys, InputMode.Korean) : keys;
             // A key on its own, or two keys that are a common Korean word kept English (개 as ro).
             if (keys.Length < 2) { result.Add(keys); continue; }
+            // A word taught English with a particle after it, kept whole (첸가 or cpsrk from before
+            // the switch offered cps가): the taught word and the particle decide it.
+            if (JosaSplitter.Candidates(keys).Any(c => c.Head.Length >= 2 && Learned.TryGetValue(c.Head, out var headMeant)
+                                                         && headMeant == InputMode.English))
+            {
+                result.Add(keys);
+                continue;
+            }
             if (meant == InputMode.English && keys.Length <= 2 && IsCommon(keys, InputMode.Korean)) { result.Add(keys); continue; }
             if (!MakesAWord(keys, meant, insert)) result.Add(keys);
         }
@@ -700,7 +842,7 @@ public sealed class TypingSession
     private readonly Dictionary<string, int> switchedOnce = new(StringComparer.Ordinal);
 
     private sealed record SwitchRecord(ReplacementPlan Plan, InputMode Screen, string Word, string Trailing, bool InLine,
-                                       List<int> Breaks, bool Whole, int TypedCount);
+                                       List<int> Breaks, bool Whole, int TypedCount, SwitchStep? Round);
 
     /// <summary>The last switch by hand, for the switch again to take back.</summary>
     private SwitchRecord? lastSwitch;

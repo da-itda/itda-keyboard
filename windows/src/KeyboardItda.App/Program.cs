@@ -17,6 +17,8 @@ internal static class Program
     private static readonly string Folder = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KeyboardItda");
     private static string LearnedFile => System.IO.Path.Combine(Folder, "learned.json");
+    /// <summary>Words learned as English with Korean after it (cpsrk as cps가): keys → English keys.</summary>
+    private static string LearnedMixedFile => System.IO.Path.Combine(Folder, "learned-mixed.json");
     private static string SettingsFile => System.IO.Path.Combine(Folder, "settings.json");
     private static string LogFile => System.IO.Path.Combine(Folder, "log.txt");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -40,8 +42,8 @@ internal static class Program
         var settings = Read<Settings>(SettingsFile) ?? new Settings();
         var decider = LanguagePack.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "LangPacks", "ko-en"));
         using var typist = new Typist(decider) { Automatic = settings.Automatic, HanjaKeyIsSwitch = settings.HanjaKeyIsSwitch, Switch = settings.Switch, LogWords = true };
-        if (Read<Dictionary<string, InputMode>>(LearnedFile) is { } learned) typist.Learn(learned);
-        typist.LearnedChanged += words => Write(LearnedFile, words);
+        typist.Learn(Read<Dictionary<string, InputMode>>(LearnedFile) ?? [], Read<Dictionary<string, int>>(LearnedMixedFile));
+        typist.LearnedChanged += (words, mixed) => { Write(LearnedFile, words); Write(LearnedMixedFile, mixed); };
         var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
         typist.Logged += line => { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };
         log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 시작");

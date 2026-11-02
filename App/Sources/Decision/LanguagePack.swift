@@ -41,6 +41,9 @@ enum LanguagePack {
 /// the menu (spec 13); nothing else typed is ever written.
 struct LearnedWords {
     private(set) var entries: [String: InputMode] = [:]
+    /// Words meant as English with Korean after it (cpsrk as cps가): how many keys stay
+    /// English. Saved as `mixed:3`.
+    private(set) var mixed: [String: Int] = [:]
 
     static let file = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/keyboard-itda/learned.json")
@@ -51,28 +54,42 @@ struct LearnedWords {
               let stored = try? JSONDecoder().decode([String: String].self, from: data)
         else { return words }
         for (keys, language) in stored {
-            words.entries[keys] = language == "korean" ? .korean : .english
+            if language.hasPrefix("mixed:") {
+                if let head = Int(language.dropFirst(6)) { words.mixed[keys] = head }
+            } else {
+                words.entries[keys] = language == "korean" ? .korean : .english
+            }
         }
         return words
     }
 
     mutating func learn(_ keys: String, meant: InputMode) {
         entries[keys] = meant
+        mixed[keys] = nil
+        save()
+    }
+
+    mutating func learnMixed(_ keys: String, headKeys: Int) {
+        mixed[keys] = headKeys
+        entries[keys] = nil
         save()
     }
 
     mutating func forget(_ keys: String) {
         entries[keys] = nil
+        mixed[keys] = nil
         save()
     }
 
     mutating func clear() {
         entries.removeAll()
+        mixed.removeAll()
         save()
     }
 
     private func save() {
-        let stored = entries.mapValues { $0 == .korean ? "korean" : "english" }
+        var stored = entries.mapValues { $0 == .korean ? "korean" : "english" }
+        for (keys, head) in mixed { stored[keys] = "mixed:\(head)" }
         do {
             try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)

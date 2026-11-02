@@ -432,6 +432,11 @@ final class AppModel: ObservableObject {
             forget(keys)
             DevTypingLog.write("학습 취소", ["keys": keys])
         }
+        for lesson in effects.learnedMixed {
+            learned.learnMixed(lesson.keys, headKeys: lesson.headKeys)
+            learnedChanged()
+            DevTypingLog.write("학습", ["keys": lesson.keys, "meant": "섞음", "head": lesson.headKeys, "field": fieldSlot])
+        }
         for lesson in effects.learned {
             remember(lesson.keys, meant: lesson.meant)
             // The place leans toward what the person meant there, from now on.
@@ -621,8 +626,10 @@ final class AppModel: ObservableObject {
 
     private func learnedChanged() {
         session.learned = learned.entries
-        learnedCount = learned.entries.count
-        learnedList = learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) }
+        session.learnedMixed = learned.mixed
+        learnedCount = learned.entries.count + learned.mixed.count
+        learnedList = (learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) }
+            + learned.mixed.map { LearnedEntry(keys: $0.key, meant: .korean, headKeys: $0.value) })
             .sorted { $0.keys < $1.keys }
     }
 
@@ -702,9 +709,17 @@ final class AppModel: ObservableObject {
 struct LearnedEntry: Identifiable, Hashable {
     let keys: String
     let meant: InputMode
+    /// English for this many keys and Korean after (cps가 for cpsrk); nil for one language.
+    var headKeys: Int? = nil
     var id: String { keys }
-    /// How the word reads in the language meant: 것은 for rjtdms meant Korean.
-    var reading: String { meant == .korean ? TypingSession.reading(keys, .korean) : keys }
-    /// How it reads the other way, so the person sees what is no longer converted.
-    var other: String { meant == .korean ? keys : TypingSession.reading(keys, .korean) }
+    /// How the word reads as meant: 것은 for rjtdms meant Korean, cps가 for cpsrk.
+    var reading: String {
+        if let headKeys { return String(keys.prefix(headKeys)) + TypingSession.reading(String(keys.dropFirst(headKeys)), .korean) }
+        return meant == .korean ? TypingSession.reading(keys, .korean) : keys
+    }
+    /// How it reads otherwise, so the person sees what is no longer converted.
+    var other: String {
+        if headKeys != nil { return "\(keys)·\(TypingSession.reading(keys, .korean))" }
+        return meant == .korean ? keys : TypingSession.reading(keys, .korean)
+    }
 }

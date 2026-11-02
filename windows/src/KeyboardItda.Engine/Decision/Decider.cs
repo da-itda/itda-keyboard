@@ -74,6 +74,9 @@ public sealed partial class Decider
     public Lexicon EnglishWords { get; }
     /// <summary>Words the person fixed by hand, by their lowercased keys: the language they meant.</summary>
     public Dictionary<string, InputMode> Learned { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Words fixed by hand into English with Korean after it (cpsrk or 첸가 into cps가), by
+    /// their lowercased keys: how many keys stay English.</summary>
+    public Dictionary<string, int> LearnedMixed { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Names of programs on this computer: always English, as if learned, unless the switch taught otherwise. Set with <see cref="Fix"/>.</summary>
     public HashSet<string> FixedEnglish { get; private set; } = new(StringComparer.Ordinal);
     /// <summary>Two-letter English written in lower case that the English list leaves out because its keys spell common Korean.</summary>
@@ -127,6 +130,7 @@ public sealed partial class Decider
         CommonEnglishStarts = other.CommonEnglishStarts;
         KoreanStarts = other.KoreanStarts;
         Learned = new Dictionary<string, InputMode>(other.Learned, StringComparer.Ordinal);
+        LearnedMixed = new Dictionary<string, int>(other.LearnedMixed, StringComparer.Ordinal);
         FixedEnglish = new HashSet<string>(other.FixedEnglish, StringComparer.Ordinal);
         ShortEnglish = new HashSet<string>(other.ShortEnglish, StringComparer.Ordinal);
         DictionaryParticleLike = other.DictionaryParticleLike;
@@ -230,6 +234,11 @@ public sealed partial class Decider
             new(convert ? ManualConversion.Plan(word, trailing, screen, splitParticle, tailKeys) : null, reason, margin);
 
         if (Learned.TryGetValue(englishForm, out var meant)) return Decide(meant != screen, Reason.Learned);
+        // Taught as English with Korean after it, or a word taught English with a particle after
+        // it: cps가 whether typed cpsrk or 첸가.
+        if ((LearnedMixed.TryGetValue(englishForm, out var taught) ? taught : TaughtEnglishHead(piece)) is { } head
+            && ManualConversion.MixedPlan(word, trailing, screen, head) is { } taughtPlan)
+            return new Verdict(taughtPlan, Reason.Learned, margin);
         if (FixedEnglish.Contains(englishForm)) return Decide(screen == InputMode.Korean, Reason.Installed);
 
         var english = EnglishWords.Count(englishForm);
@@ -757,6 +766,38 @@ public sealed partial class Decider
         var kept = 0;
         while (kept < shown.Length && kept < outText.Length && shown[kept] == outText[kept]) kept++;
         return new ReplacementPlan(shown.Length - kept + trailing.Length, shown[kept..] + trailing, outText[kept..] + trailing, lastTarget);
+    }
+
+    /// <summary>The keys of a word the person taught as English, when the rest is a particle after
+    /// it (cps taught, cpsrk is cps가).</summary>
+    private int? TaughtEnglishHead(string piece) =>
+        JosaSplitter.Candidates(piece)
+            .Where(c => c.Head.Length >= 2 && Learned.TryGetValue(c.Head.ToLowerInvariant(), out var meant) && meant == InputMode.English)
+            .Select(c => (int?)c.Head.Length)
+            .FirstOrDefault();
+
+    /// <summary>Where the switch splits <paramref name="piece"/> into English and a Korean particle
+    /// (cpsrk is cps가), and whether that is the likelier fix: taught so, or English for sure before
+    /// the particle (taught, a program's name, a listed word, capitals). One whose head only looks
+    /// English, or that is no Korean word either (cps, 첸), is offered after the whole word flipped;
+    /// a head that reads as a Korean word is never split (tkrhkfmf is 사과를).</summary>
+    public (int HeadKeys, bool First)? ParticleSplit(string piece)
+    {
+        var form = piece.ToLowerInvariant();
+        if (LearnedMixed.TryGetValue(form, out var taught)) return (taught, true);
+        if (Learned.ContainsKey(form) || DictionaryParticleLike.Contains(form)) return null;
+        var candidates = JosaSplitter.Candidates(piece).Where(c => c.Head.Length >= 2).ToList();
+        if (candidates.Count == 0) return null;
+        var split = candidates[0];
+        switch (EnglishEvidence(split.Head))
+        {
+            case Evidence.Known: return (split.Head.Length, true);
+            case Evidence.Pattern: return (split.Head.Length, false);
+            default:
+                if (KeyStroke.Keys(split.Head) is not { } keys || KoreanWords.Count(TwoSetKorean.Compose(keys)) >= Limits.CommonKorean)
+                    return null;
+                return (split.Head.Length, false);
+        }
     }
 
     private enum Evidence { None, Pattern, Known }

@@ -85,6 +85,20 @@ public enum ManualConversion {
         }
     }
 
+    /// The word as English up to `headKeys` keys and Korean after them (cpsrk or 첸가 is
+    /// cps가), the whole piece retyped from either screen. Nil when there is no Korean part
+    /// or no English one.
+    public static func mixedPlan(word: String, trailing: String, screen: InputMode, headKeys: Int) -> ReplacementPlan? {
+        guard let (piece, trailing) = convertiblePiece(of: word, trailing: trailing),
+              headKeys > 0, headKeys < piece.count,
+              let keys = KeyStroke.keys(typed: piece), let tail = KeyStroke.keys(typed: piece.suffix(piece.count - headKeys))
+        else { return nil }
+        let shown = screen == .english ? String(piece) : TwoSetKorean.compose(keys)
+        return ReplacementPlan(deleteCount: shown.count + trailing.count, expectedOnScreen: shown + trailing,
+                               insert: String(piece.prefix(headKeys)) + TwoSetKorean.compose(tail) + trailing,
+                               target: .korean)
+    }
+
     /// The letters a conversion may change, and the trailing text with any separators the
     /// word ended in (`dkssud.` is the word `dkssud` before a full stop). Digits part
     /// pieces too: in `17qnxj` only `qnxj` (부터) can change. Nil when the word holds
