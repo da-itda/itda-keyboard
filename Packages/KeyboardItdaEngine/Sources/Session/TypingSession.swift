@@ -136,6 +136,9 @@ public struct TypingSession: Sendable {
         public var hideLabel = false
         /// Call `check` once the caret has rested a moment.
         public var checkSoon = false
+        /// The switch found no word to fix: the person pressed it for the other language
+        /// from here on, so the input source goes over.
+        public var toggleSource = false
 
         public init() {}
 
@@ -145,6 +148,7 @@ public struct TypingSession: Sendable {
                 && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
                 && a.correction == b.correction
                 && a.learnedMixed.map { "\($0.keys)\($0.headKeys)" } == b.learnedMixed.map { "\($0.keys)\($0.headKeys)" }
+                && a.toggleSource == b.toggleSource
         }
     }
 
@@ -227,7 +231,12 @@ public struct TypingSession: Sendable {
             endCheck()
             if buffer.current.isEmpty {
                 wordAfterClosing = closingBefore
-                wordIsWhole = !goesOnFromSwitch
+                // Keys typed straight on to letters on screen (⌫ back into a word, then the
+                // rest typed again: 어|렵다고, 드릴|께요) go on a word whose start is not theirs.
+                // After the person's own switch of the input source they are a part of their own
+                // (1password, then 에 typed as dp).
+                startedOnLetters = !goesOnFromSwitch && (line.beforeCaret.last.map { $0.isLetter || $0.isNumber } ?? false)
+                wordIsWhole = !goesOnFromSwitch && !startedOnLetters
                 goesOnFromSwitch = false
                 switchedThisWord = false
                 switchedFrom = nil
@@ -373,6 +382,7 @@ public struct TypingSession: Sendable {
         var effects = Effects()
         let left = leftAlone
         leftAlone = nil
+        endedSure = nil
         let shownWord = screen == .korean ? WordBuffer.koreanReading(word, breaks: breaks) : word
         guard automatic, var decider, let screen else {
             if screen != nil { line.type(shownWord + trailing) }
@@ -443,6 +453,18 @@ public struct TypingSession: Sendable {
                                 result: Self.reading(word, screen), line: line.text)
             return effects
         }
+        // Typed on to letters on screen: the rest of a word whose start the session never saw
+        // (셨다는 after 르, 께요 after 드릴), no word to judge. Left as typed; the switch still
+        // takes it.
+        if startedOnLetters, !gluedOn {
+            let shown = Self.reading(word, screen)
+            line.type(shown + trailing)
+            previousWasKorean = screen == .korean
+            effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "이어 친 단어", margin: 0,
+                                converted: false, word: word, trailing: trailing, shown: shown, result: shown + trailing,
+                                line: line.text)
+            return effects
+        }
         decider.learned = learned
         decider.learnedMixed = learnedMixed
         let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
@@ -499,6 +521,10 @@ public struct TypingSession: Sendable {
                             line: line.text)
         previousWasKorean = (plan?.target ?? screen) == .korean
         guard let plan else {
+            if switchedFrom == nil, Self.sureAsTyped(word, trailing: trailing, screen: screen, reason: verdict.reason,
+                                                    decider: decider) {
+                endedSure = typedCount
+            }
             if screen == .english, [.tooShort, .unclear, .chat].contains(verdict.reason) {
                 leftAlone = (word, trailing, typedCount)
             }
@@ -535,6 +561,22 @@ public struct TypingSession: Sendable {
         backspacesSinceAutomatic = 0
     }
 
+    /// A word left as typed for sure: common in its screen's language, or taught so, and
+    /// its other reading no common word of the other (이것을, 폰트는: not dlrjtdmf; so is 내
+    /// as well, which the switch may be for).
+    static func sureAsTyped(_ word: String, trailing: String, screen: InputMode, reason: Decider.Reason,
+                            decider: Decider) -> Bool {
+        guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+              let keys = KeyStroke.keys(typed: piece)
+        else { return false }
+        let form = piece.lowercased()
+        guard reason == .commonWord || (reason == .learned && decider.learned[form] == screen) else { return false }
+        switch screen {
+        case .korean: return decider.englishWords.count(form) < decider.thresholds.commonEnglish
+        case .english: return decider.koreanCount(TwoSetKorean.compose(keys)) < decider.thresholds.commonKorean
+        }
+    }
+
     // MARK: The switch
 
     /// Right ⌘ on its own.
@@ -555,6 +597,14 @@ public struct TypingSession: Sendable {
             return effects
         }
         lastAutomatic = nil
+        // Straight after a word left as typed for sure, nothing typed since: the switch is for
+        // the language of what comes next (이것을 then ⌘, px), not for that word.
+        if buffer.current.isEmpty, checked == nil, lastSwitch.map({ $0.typedCount != typedCount }) ?? true,
+           endedSure == typedCount {
+            endedSure = nil
+            effects.toggleSource = true
+            return effects
+        }
         // The switch again with nothing typed since: the next form of the word (cpsrk, cps가,
         // 첸가), and from the last the word goes back as it was.
         if let done = lastSwitch, typedCount == done.typedCount {
@@ -592,8 +642,9 @@ public struct TypingSession: Sendable {
         }
         endCheck()
         buffer.reset()
+        // No word to fix: the switch is for the other language from here on.
         guard let target else {
-            effects.conversion = makeConversion(.manual, [], knownScreen: false)
+            effects.toggleSource = true
             return effects
         }
         var rounds: [InputMode: [SwitchForm]] = [:]
@@ -846,6 +897,12 @@ public struct TypingSession: Sendable {
                              breaks: [Int], whole: Bool, typedCount: Int, round: SwitchStep?)?
     /// The word typed from its start: not keys that went on from a switch of input source.
     private var wordIsWhole = true
+    /// The word being typed started straight after letters on screen.
+    private var startedOnLetters = false
+    /// The last word ended was left as typed for sure (a common word of its screen, its
+    /// other reading no word), at this key count: the switch straight after it, with nothing
+    /// typed, is for the next word's language, not for it (이것을 then ⌘ for px).
+    private var endedSure: Int?
     /// The input source was switched in the middle of a word: the next keys go on with it.
     private var goesOnFromSwitch = false
     /// The last word, left as typed on an English screen for being short or unclear, and the

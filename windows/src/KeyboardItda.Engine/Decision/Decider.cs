@@ -45,6 +45,9 @@ public sealed partial class Decider
         public int EarlyUntil = 4;
         /// <summary>The first keys switch only when they start a word of the other language as well.</summary>
         public bool EarlyNeedsStart = true;
+        /// <summary>A broken word on a Korean screen one slip from a Korean word this common is that word
+        /// mistyped, left as typed (<c>KoreanSlip</c>).</summary>
+        public double SlipKorean = 30.0;
 
         public Thresholds Copy() => (Thresholds)MemberwiseClone();
     }
@@ -53,7 +56,7 @@ public sealed partial class Decider
     {
         Learned, TooShort, NotALetterWord, CommonWord, Particle, KnownWord, KeyPattern, Unclear,
         BrokenWithoutParticle, EnglishCapital, Command, Chat, ShortKorean, Conversational, Token,
-        Mixed, Installed, NoVowel,
+        Mixed, Installed, NoVowel, KoreanTypo,
         /// <summary>The rules said one thing, the score with the word before another.</summary>
         Score,
     }
@@ -66,7 +69,7 @@ public sealed partial class Decider
         Reason.KeyPattern => "키 패턴", Reason.Unclear => "애매함", Reason.BrokenWithoutParticle => "깨진 조합",
         Reason.EnglishCapital => "영어 대문자", Reason.Command => "터미널 명령어", Reason.Chat => "채팅 자모",
         Reason.ShortKorean => "짧은 한국어", Reason.Conversational => "대화체 어미", Reason.Token => "기호 낀 영어",
-        Reason.Mixed => "영어+한국어", Reason.Installed => "설치된 프로그램", Reason.NoVowel => "모음 없는 키",
+        Reason.Mixed => "영어+한국어", Reason.Installed => "설치된 프로그램", Reason.NoVowel => "모음 없는 키", Reason.KoreanTypo => "한국어 오타",
         Reason.Score => "점수", _ => reason.ToString(),
     };
 
@@ -183,8 +186,11 @@ public sealed partial class Decider
                          bool inTerminal = false, bool afterClosing = false)
     {
         var rules = RuleVerdict(word, trailing, screen, previousWasKorean, inTerminal, afterClosing);
+        // Shift held by mistake and the word left Korean: not the score's to make English.
+        if (WithoutStrayShift(word, screen) != word && rules.Plan is null) return rules;
         if (WordScoreModel is not { } wordScore || inTerminal || afterClosing
             || rules.Reason is Reason.Learned or Reason.Installed or Reason.Chat or Reason.NotALetterWord or Reason.Command
+                or Reason.KoreanTypo
             || Signals(word, trailing, screen, previousWasKorean, rules.Plan is not null) is not { } signals)
             return rules;
         var probability = wordScore.Probability(signals, ScoreOffsets.GetValueOrDefault(screen));
@@ -206,6 +212,10 @@ public sealed partial class Decider
             }
             // A common Korean word with a capital in it is Shift held by mistake (잇는 as dltSms).
             if (rules.Reason == Reason.CommonWord && signals[8] == 1) return rules;
+            // Nor a Korean word with a slip in it (ㄷ해ㅏㄴ for 대한).
+            if (screen == InputMode.Korean && ManualConversion.ConvertiblePiece(word, trailing) is var (typoPiece, _)
+                && IsKoreanTypo(typoPiece))
+                return rules;
             // An English head the pack knows keeps its particle apart (36cmdp is 36cm에).
             if (ManualConversion.Plan(word, trailing, screen, splitParticle: signals[16] == 1) is not { } plan) return rules;
             return new Verdict(plan, Reason.Score, rules.Margin);
@@ -222,6 +232,20 @@ public sealed partial class Decider
     /// <param name="afterClosing">The word was typed straight after <c>)</c>, <c>]</c> or a quote.</param>
     public Verdict RuleVerdict(string word, string trailing, InputMode screen, bool? previousWasKorean = null,
                                bool inTerminal = false, bool afterClosing = false)
+    {
+        // Judged without a Shift held by mistake, as long as that leaves it Korean: a word that still comes out
+        // English had its capitals on purpose (Wi-Fi, Amaury의).
+        var lowered = WithoutStrayShift(word, screen);
+        if (lowered != word)
+        {
+            var verdict = Rules(lowered, trailing, screen, previousWasKorean, inTerminal, afterClosing);
+            if (!(verdict.Plan?.Insert.Any(Text.IsAsciiLetter) ?? false)) return verdict;
+        }
+        return Rules(word, trailing, screen, previousWasKorean, inTerminal, afterClosing);
+    }
+
+    private Verdict Rules(string word, string trailing, InputMode screen, bool? previousWasKorean, bool inTerminal,
+                          bool afterClosing)
     {
         // ㅋㅋ, ㅠ_ㅠ, 개꿀잼ㅋㅋ, 감동.ㅠㅠ typed in Korean mode: chat, on purpose.
         // Not an English word, or one with a particle, whose Korean reading only looks like a face
@@ -256,6 +280,10 @@ public sealed partial class Decider
         // typed for English: DNAdml is DNA의, not 움의.
         var englishCapital = piece.Any(IsEnglishCapital);
         var afterDigit = ManualConversion.PieceFollowsDigit(word, trailing);
+        // A Korean word with a slip in it, on a Korean screen: left as typed unless the English is for sure (a
+        // common word, taught, a program, capitals). Asked only where a rule would convert.
+        bool? slipChecked = null;
+        bool KoreanTypo() => slipChecked ??= screen == InputMode.Korean && IsKoreanTypo(piece);
 
         if (afterClosing && screen == InputMode.English && !broken && JosaSplitter.ParticleSet.Contains(koreanForm))
             return Decide(true, Reason.Particle);
@@ -291,9 +319,11 @@ public sealed partial class Decider
                 && koreanCount >= (afterDigit ? Limits.CommonKorean : Limits.CommonShortKorean)
                 && !(afterDigit && englishForm == "th"))
                 return Decide(true, Reason.ShortKorean);
-            // One key alone first on a terminal's line (ㅊ) is no command: left as typed.
+            // One key alone first on a terminal's line (ㅊ) is no command: left as typed. One key alone is
+            // English only as a or I, or a capital (R): ㅅ is a slip, not t.
             var obvious = screen == InputMode.Korean && broken && english >= Limits.VeryCommonEnglish
-                          && !(keys.Count == 1 && inTerminal && previousWasKorean is null);
+                          && !(keys.Count == 1 && inTerminal && previousWasKorean is null)
+                          && (keys.Count > 1 || englishForm is "a" or "i" || char.IsUpper(piece[0]));
             return Decide(obvious, obvious ? Reason.KnownWord : Reason.TooShort);
         }
 
@@ -309,7 +339,7 @@ public sealed partial class Decider
         {
             splitHead = split.Head.Length;
             var evidence = EnglishEvidence(split.Head);
-            if (evidence == Evidence.Known) return Decide(true, Reason.Particle);
+            if (evidence == Evidence.Known && (!KoreanTypo() || IsSurelyEnglish(split.Head))) return Decide(true, Reason.Particle);
             // A head that only looks English: a listed word with a Korean word after it
             // explains the keys better.
             if (mixedTail is { } tail)
@@ -317,7 +347,7 @@ public sealed partial class Decider
                 tailKeys = tail;
                 return Decide(true, Reason.Mixed);
             }
-            if (evidence == Evidence.Pattern && english < Limits.KnownEnglish && previousWasKorean != false)
+            if (evidence == Evidence.Pattern && english < Limits.KnownEnglish && previousWasKorean != false && !KoreanTypo())
                 return Decide(true, Reason.Particle);
         }
         // The whole can read as Korean too (slackeh is 님차도), so this needs more: a listed
@@ -363,12 +393,12 @@ public sealed partial class Decider
         var rareInKorean = keys.Count <= 4 && !englishCapital
             && ((previousWasKorean == true && english < Limits.TypoGuardEnglish)
                 || (previousWasKorean is null && english < Limits.KnownEnglish));
-        if (english >= Limits.KnownEnglish && (broken || margin < -Limits.WithWord) && !rareInKorean)
+        if (english >= Limits.KnownEnglish && (broken || margin < -Limits.WithWord) && !rareInKorean && !KoreanTypo())
             return Decide(true, Reason.KnownWord);
         // Shift on a key it changes (ㄲ, ㅖ) in syllables that all hold: typed for Korean.
         var koreanShift = piece.Any(c => "QWERTOP".Contains(c)) && !broken;
         if (margin < -Limits.WithoutWord && !(rareInKorean && broken) && (!koreanShift || english >= Limits.KnownEnglish))
-            return Decide(true, Reason.KeyPattern);
+            return KoreanTypo() ? Decide(false, Reason.KoreanTypo) : Decide(true, Reason.KeyPattern);
         return Decide(false, Reason.Unclear);
     }
 
@@ -407,6 +437,16 @@ public sealed partial class Decider
     /// <summary>The word being typed is the other language, told from its first keys.</summary>
     public bool EarlyOtherLanguage(string word, InputMode screen, double bias = 0)
     {
+        // A word taught as the other language switches as soon as its keys are all there, even two (ㅖㅊ is
+        // PC), when they start no word of this language and no taught word of it.
+        var taughtForm = word.ToLowerInvariant();
+        if (word.Length >= 2 && word.All(Text.IsAsciiLetter) && Learned.TryGetValue(taughtForm, out var taught) && taught != screen
+            && !Learned.Any(pair => pair.Value == screen && pair.Key.StartsWith(taughtForm, StringComparison.Ordinal)))
+        {
+            if (screen == InputMode.Korean ? !KoreanStarts.AnyWordStartingWith(KoreanListKeys(word))
+                                           : !EnglishStarts.AnyWordStartingWith(taughtForm))
+                return true;
+        }
         if (word.Length < Limits.EarlyFrom || word.Length > Limits.EarlyUntil || !word.All(Text.IsAsciiLetter)) return false;
         if (screen == InputMode.Korean)
         {
@@ -661,9 +701,13 @@ public sealed partial class Decider
                 bool english;
                 if (IsAbbreviation(part.Text)) english = true;
                 else if (!broken && koreanWord) english = false;
-                else if ((afterDigit && Units.Contains(lower))
-                         || (broken && (englishCount >= Limits.KnownEnglish || part.Text.Length <= 2
-                                        || EnglishMargin(part.Text) > Limits.WithWord)))
+                else if (afterDigit && Units.Contains(lower)) english = true;
+                // A Korean word with a slip (1명ㅇ이라고): the person's typo, left.
+                else if (broken && !(afterDigit && PreferredSplit(part.Text, true) is { } unit && Units.Contains(unit.Head.ToLowerInvariant()))
+                         && IsKoreanTypo(part.Text))
+                    return null;
+                else if (broken && (englishCount >= Limits.KnownEnglish || part.Text.Length <= 2
+                                    || EnglishMargin(part.Text) > Limits.WithWord))
                     english = true;
                 else if (broken && isLast && PreferredSplit(part.Text, afterDigit) is { } j
                          && TwoSetKorean.Compose(KeyStroke.Keys(j.Head) ?? []).Any(Text.IsLoneJamo))
@@ -718,13 +762,60 @@ public sealed partial class Decider
     private Evidence EnglishEvidence(string head)
     {
         var form = head.ToLowerInvariant();
-        if ((Learned.TryGetValue(form, out var meant) && meant == InputMode.English) || FixedEnglish.Contains(form)
-            || EnglishWords.Count(form) >= Limits.KnownEnglish)
+        if ((Learned.TryGetValue(form, out var meant) && meant == InputMode.English) || FixedEnglish.Contains(form))
             return Evidence.Known;
+        // Shift on a double-consonant key inside lower case, and no other capital, is Korean (ㄲ in dlR는, ㅆ in
+        // dpT는); a name starts with its capital (OpenWrt), an abbreviation has others (IgE), and common English
+        // may have one (iPhone).
+        if (head.Any(c => "QWERTOP".Contains(c)) && head.Length > 0 && char.IsLower(head[0]) && !head.Any(IsEnglishCapital)
+            && EnglishWords.Count(form) < Limits.CommonEnglish)
+            return Evidence.None;
+        if (EnglishWords.Count(form) >= Limits.KnownEnglish) return Evidence.Known;
         // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
         if (head.Any(IsEnglishCapital)) return Evidence.Known;
         if (head.Length < 2) return Evidence.None;
         return EnglishMargin(head) > Limits.WithWord ? Evidence.Pattern : Evidence.None;
+    }
+
+    /// <summary>Keys on a Korean screen that are a Korean word with one slip, and English for sure neither by
+    /// capitals nor by being common, taught, a program or a command. Four keys at least: a shorter word is near
+    /// too much Korean (cpp is one key from 체, ssh from 노).</summary>
+    internal bool IsKoreanTypo(string piece)
+    {
+        var form = piece.ToLowerInvariant();
+        if (piece.Length < 4 || Learned.ContainsKey(form) || FixedEnglish.Contains(form) || TerminalCommands.Contains(form))
+            return false;
+        return !piece.Any(IsEnglishCapital) && EnglishWords.Count(form) < Limits.CommonEnglish && KoreanSlip(piece) is not null;
+    }
+
+    /// <summary>English for sure whatever the keys look like: taught, a program's name, common, or an
+    /// abbreviation in capitals.</summary>
+    internal bool IsSurelyEnglish(string head)
+    {
+        var form = head.ToLowerInvariant();
+        return (Learned.TryGetValue(form, out var meant) && meant == InputMode.English) || FixedEnglish.Contains(form)
+               || EnglishWords.Count(form) >= Limits.CommonEnglish || head.Any(IsEnglishCapital);
+    }
+
+    /// <summary><paramref name="word"/> with the capitals of Shift held by mistake while typing Korean taken off
+    /// (<see cref="OnlyStrayShift"/>), when the keys make whole syllables and no English word.</summary>
+    internal string WithoutStrayShift(string word, InputMode screen)
+    {
+        var form = word.ToLowerInvariant();
+        if (screen != InputMode.Korean || word.Length < 4 || !OnlyStrayShift(word) || EnglishWords.Count(form) >= Limits.KnownEnglish
+            || Learned.ContainsKey(form))
+            return word;
+        var lowered = KoreanListKeys(word);
+        var runs = new List<string>();
+        var run = new StringBuilder();
+        foreach (var c in lowered + " ")
+        {
+            if (Text.IsAsciiLetter(c)) { run.Append(c); continue; }
+            if (run.Length > 0) runs.Add(run.ToString());
+            run.Clear();
+        }
+        return runs.All(letters => KeyStroke.Keys(letters) is { } strokes && !TwoSetKorean.Compose(strokes).Any(Text.IsLoneJamo))
+            ? lowered : word;
     }
 
     /// <summary>English score minus Korean score of <paramref name="keys"/>, nats per key.</summary>

@@ -467,6 +467,11 @@ final class AppModel: ObservableObject {
                                reason: note.reason, margin: note.margin, converted: note.converted)
         }
         if effects.hideLabel { preview.hide() }
+        // The switch with no word to fix: the other language from here on, as the person's
+        // own switch (refreshSource tells the session).
+        if effects.toggleSource, let current = inputSources.currentMode {
+            inputSources.select(current == .korean ? .english : .korean)
+        }
         if let conversion = effects.conversion { run(conversion) }
     }
 
@@ -565,7 +570,7 @@ final class AppModel: ObservableObject {
         let effects = session.switchPressed(at: time, inTerminal: terminal) {
             terminal ? nil : Self.screenAroundCaret()
         }
-        DevTypingLog.write("스위치", ["kind": effects.conversion?.kind.rawValue ?? "-",
+        DevTypingLog.write("스위치", ["kind": effects.conversion?.kind.rawValue ?? (effects.toggleSource ? "한/영 전환" : "-"),
                                     "choices": effects.conversion?.choices.map { $0.plan.expectedOnScreen + " → " + $0.plan.insert } ?? [],
                                     "word": wordBefore, "line": String(session.line.beforeCaret.suffix(30))])
         carryOut(effects)

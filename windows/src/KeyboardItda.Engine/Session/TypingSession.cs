@@ -137,6 +137,9 @@ public sealed class TypingSession
         public bool HideLabel { get; set; }
         /// <summary>Call <see cref="Check"/> once the caret has rested a moment.</summary>
         public bool CheckSoon { get; set; }
+        /// <summary>The switch found no word to fix: the person pressed it for the other language from here on,
+        /// so the input mode goes over.</summary>
+        public bool ToggleSource { get; set; }
     }
 
     public Decider? Decider { get; set; }
@@ -216,7 +219,12 @@ public sealed class TypingSession
                 if (Buffer.Current.Length == 0)
                 {
                     wordAfterClosing = closingBefore;
-                    wordIsWhole = !goesOnFromSwitch;
+                    // Keys typed straight on to letters on screen (⌫ back into a word, then the rest typed
+                    // again: 어|렵다고, 드릴|께요) go on a word whose start is not theirs.
+                    // After the person's own switch of the input mode they are a part of their own (1password,
+                    // then 에 typed as dp).
+                    startedOnLetters = !goesOnFromSwitch && Line.BeforeCaret.Length > 0 && char.IsLetterOrDigit(Line.BeforeCaret[^1]);
+                    wordIsWhole = !goesOnFromSwitch && !startedOnLetters;
                     goesOnFromSwitch = false;
                     switchedThisWord = false;
                     switchedFrom = null;
@@ -363,6 +371,7 @@ public sealed class TypingSession
         var effects = new Effects();
         var left = leftAlone;
         leftAlone = null;
+        endedSure = null;
         var shownWord = screenOrNull == InputMode.Korean ? WordBuffer.KoreanReadingOf(word, breaks) : word;
         if (!Automatic || Current() is not { } decider || screenOrNull is not { } screen)
         {
@@ -440,6 +449,19 @@ public sealed class TypingSession
             };
             return effects;
         }
+        // Typed on to letters on screen: the rest of a word whose start the session never saw (셨다는 after 르,
+        // 께요 after 드릴), no word to judge. Left as typed; the switch still takes it.
+        if (startedOnLetters && !gluedOn)
+        {
+            var asTyped = Reading(word, screen);
+            Line.Type(asTyped + trailing);
+            PreviousWasKorean = screen == InputMode.Korean;
+            effects.Note = new Note(screen, word.Length, null, "이어 친 단어", 0, false)
+            {
+                Word = word, Trailing = trailing, Shown = asTyped, Result = asTyped + trailing, Line = Line.Text,
+            };
+            return effects;
+        }
         var verdict = decider.Judge(word, trailing, screen, PreviousWasKorean, inTerminal, wordAfterClosing);
         var shown = Reading(word, screen);
         var plan = verdict.Plan;
@@ -489,6 +511,7 @@ public sealed class TypingSession
         PreviousWasKorean = (plan?.Target ?? screen) == InputMode.Korean;
         if (plan is null)
         {
+            if (switchedFrom is null && SureAsTyped(word, trailing, screen, verdict.Reason, decider)) endedSure = TypedCount;
             if (screen == InputMode.English
                 && verdict.Reason is Engine.Decider.Reason.TooShort or Engine.Decider.Reason.Unclear or Engine.Decider.Reason.Chat)
                 leftAlone = (word, trailing, TypedCount);
@@ -546,6 +569,15 @@ public sealed class TypingSession
             return effects;
         }
         lastAutomatic = null;
+        // Straight after a word left as typed for sure, nothing typed since: the switch is for the language of
+        // what comes next (이것을 then ⌘, px), not for that word.
+        if (Buffer.Current.Length == 0 && Checked is null && (lastSwitch is not { } recent || recent.TypedCount != TypedCount)
+            && endedSure == TypedCount)
+        {
+            endedSure = null;
+            effects.ToggleSource = true;
+            return effects;
+        }
         // The switch again with nothing typed since: the next form of the word (cpsrk, cps가,
         // 첸가), and from the last the word goes back as it was.
         if (lastSwitch is { } done && TypedCount == done.TypedCount)
@@ -592,9 +624,10 @@ public sealed class TypingSession
         }
         EndCheck();
         Buffer.Reset();
+        // No word to fix: the switch is for the other language from here on.
         if (target is not { } t)
         {
-            effects.Conversion = MakeConversion(Kind.Manual, [], false);
+            effects.ToggleSource = true;
             return effects;
         }
         var choices = new List<Choice>();
@@ -857,6 +890,28 @@ public sealed class TypingSession
     private SwitchRecord? lastSwitch;
     /// <summary>The word typed from its start: not keys that went on from a switch of input mode.</summary>
     private bool wordIsWhole = true;
+    /// <summary>The word being typed started straight after letters on screen.</summary>
+    private bool startedOnLetters;
+    /// <summary>The last word ended was left as typed for sure (a common word of its screen, its other reading
+    /// no word), at this key count: the switch straight after it, with nothing typed, is for the next word's
+    /// language, not for it (이것을 then ⌘ for px).</summary>
+    private int? endedSure;
+
+    /// <summary>A word left as typed for sure: common in its screen's language, or taught so, and its other
+    /// reading no common word of the other (이것을, 폰트는: not dlrjtdmf; so is 내 as well, which the switch may
+    /// be for).</summary>
+    internal static bool SureAsTyped(string word, string trailing, InputMode screen, Decider.Reason reason, Decider decider)
+    {
+        if (ManualConversion.ConvertiblePiece(word, trailing) is not var (piece, _) || KeyStroke.Keys(piece) is not { } keys)
+            return false;
+        var form = piece.ToLowerInvariant();
+        if (!(reason == Engine.Decider.Reason.CommonWord
+              || (reason == Engine.Decider.Reason.Learned && decider.Learned.TryGetValue(form, out var meant) && meant == screen)))
+            return false;
+        return screen == InputMode.Korean
+            ? decider.EnglishWords.Count(form) < decider.Limits.CommonEnglish
+            : decider.KoreanCount(TwoSetKorean.Compose(keys)) < decider.Limits.CommonKorean;
+    }
     /// <summary>The input mode was switched in the middle of a word: the next keys go on with it.</summary>
     private bool goesOnFromSwitch;
     /// <summary>The last word, left as typed on an English screen for being short or unclear, and

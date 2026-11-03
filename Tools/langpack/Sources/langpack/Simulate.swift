@@ -119,7 +119,7 @@ enum Simulation {
     }
 
     /// Types `sentence` and a closing space, then goes back over what is wrong.
-    static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool) -> Outcome {
+    static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool, goBack: Bool = true) -> Outcome {
         var session = TypingSession(decider: decider)
         session.switchWhileTyping = ProcessInfo.processInfo.environment["SWITCH_WHILE_TYPING"] != "0"
         session.earlySwitch = ProcessInfo.processInfo.environment["EARLY_SWITCH"] != "0"
@@ -201,6 +201,7 @@ enum Simulation {
         }
         field.commit()
         var outcome = Outcome(typed: field.shown.trimmingCharacters(in: .whitespaces), conversions: conversions, fixed: "")
+        guard goBack else { return outcome }
 
         // Going back over each wrong word, from the last: caret to just after it, read
         // the label, press the switch. A word here is a run of letters, Hangul or English,

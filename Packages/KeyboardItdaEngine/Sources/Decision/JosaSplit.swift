@@ -70,6 +70,7 @@ public enum JosaSplitter {
 
     private static let particleSet = Set(particles)
     private nonisolated(unsafe) static var tailSet = Set(tails)
+    public static func isTail(_ josa: String) -> Bool { tailSet.contains(josa) }
     public static func isMoreTail(_ josa: String) -> Bool { tailSet.contains(josa) && !particleSet.contains(josa) }
     private nonisolated(unsafe) static var longestTailKeys = tails
         .map { TwoSetKorean.decompose($0)!.count }

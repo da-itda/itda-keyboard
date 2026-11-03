@@ -373,6 +373,10 @@ case "mixed":
     try Mixed.main(arguments: arguments)
 case "replay":
     try Replay.main(arguments: arguments)
+case "slip":
+    // langpack slip <pack> words…  — the Korean word each is one slip from, if any.
+    let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
+    for word in arguments.dropFirst(3) { print("  \(word) → \(decider.koreanSlip(of: word) ?? "-")") }
 case "try":
     // langpack try <pack> english|korean [--after-korean] words…  — verdicts for a typed
     // sentence, word by word; --after-korean starts it as if a Korean word came before.

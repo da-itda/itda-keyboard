@@ -59,6 +59,7 @@ public static class JosaSplitter
 
     public static readonly HashSet<string> ParticleSet = new(Particles, StringComparer.Ordinal);
     private static HashSet<string> TailSet = new(Tails, StringComparer.Ordinal);
+    public static bool IsTail(string josa) => TailSet.Contains(josa);
     public static bool IsMoreTail(string josa) => TailSet.Contains(josa) && !ParticleSet.Contains(josa);
     private static int LongestTailKeys = Tails.Max(p => TwoSetKorean.Decompose(p)!.Count);
 

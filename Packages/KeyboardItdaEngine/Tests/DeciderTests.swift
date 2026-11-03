@@ -270,4 +270,25 @@ struct DeciderTests {
         // English with a particle still splits: PR를, keyboard-itda가.
         #expect(try fixed("PRfmf", .korean, after: true) == "PR를 ")
     }
+
+    /// Real use, 2026-11-02 to 11-03: Korean with a slip or Shift held is left as typed, not
+    /// made English (whole or in part); English for sure still is.
+    @Test func koreanSlipsAreNotEnglish() throws {
+        let decider = try #require(Self.decider)
+        for (keys, shown) in [("dlRsms", "읶는"), ("dpTsms", "엤는"), ("Smrladmf", "느김을"), ("emflfRPDy", "드릴꼐요"),
+                              ("ehlqselk", "됩ㄴ디ㅏ"), ("akseme", "만듣"), ("rudd", "경ㅇ"), ("egoks", "ㄷ해ㅏㄴ"),
+                              ("t", "ㅅ"), ("DlTek", "있다")] {
+            let verdict = decider.verdict(word: keys, trailing: " ", screen: .korean, previousWasKorean: true)
+            #expect(verdict.plan == nil, "\(keys) (\(shown)) → \(verdict.plan?.insert ?? "")")
+        }
+        let digit = decider.verdict(word: "1audddlfkrh", trailing: " ", screen: .korean, previousWasKorean: true)
+        #expect(digit.plan == nil)
+        for (keys, meant) in [("apifmf", "api를 "), ("cpsrk", "cps가 "), ("pptfmf", "ppt를 "), ("PCdptj", "PC에서 "),
+                              ("DNAdml", "DNA의 "), ("pretendard", "pretendard "), ("Wi-Fi", "Wi-Fi "), ("4mdlek", "4m이다 ")] {
+            let verdict = decider.verdict(word: keys, trailing: " ", screen: .korean, previousWasKorean: true)
+            let shown = TypingSession.reading(keys, .korean) + " "
+            let result = verdict.plan.map { String(shown.dropLast($0.deleteCount)) + $0.insert } ?? shown
+            #expect(result == meant, "\(keys) → \(result)")
+        }
+    }
 }

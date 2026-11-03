@@ -176,8 +176,8 @@ wlrdjqrhk	 	en	ko	0	1	모음 없는 키	1	10	wlrdjqrhk 	직업과 	ko	4.53656763
 PvPrk	 	en	ko	0	0	조사 분할	1	3	rk 	가 	ko	-4.718372843
 ehdlqehldjTek.	 	en	ko	0	0	사전 단어	1	15	ehdlqehldjTek. 	도입되었다. 	ko	5.205871669
 ehdlqehldjTek.	 	en	ko	1	0	사전 단어	1	15	ehdlqehldjTek. 	도입되었다. 	ko	5.205871669
-Chaosfksms	 	ko	-	0	0	기호 낀 영어	1	5	초맨라는 	Chaos라는 	ko	0.000000000
-Chaosfksms	 	ko	-	0	1	기호 낀 영어	1	5	초맨라는 	Chaos라는 	ko	0.000000000
+Chaosfksms	 	ko	-	0	0	조사 분할	1	5	초맨라는 	Chaos라는 	ko	2.406544319
+Chaosfksms	 	ko	-	0	1	조사 분할	1	5	초맨라는 	Chaos라는 	ko	2.406544319
 PvPrk	 	ko	ko	0	0	조사 분할	1	4	ㅖ폐가 	PvP가 	ko	-4.718372843
 ekdma	 	ko	ko	0	0	흔한 단어	0					1.847188471
 ekdma	 	ko	ko	1	0	흔한 단어	0					1.847188471
@@ -1304,8 +1304,8 @@ dlseldjs	 	en	ko	1	0	사전 단어	1	9	dlseldjs 	인디언 	ko	2.784653796
 dldirl	)	en	ko	0	0	사전 단어	1	7	dldirl)	이야기)	ko	2.355581240
 dldirl	)	en	ko	0	1	사전 단어	1	7	dldirl)	이야기)	ko	2.355581240
 1997sus	,	en	ko	0	0	기호 낀 영어	1	4	sus,	년,	ko	0.000000000
-Hynek.	 	ko	ko	0	0	기호 낀 영어	1	6	ㅗㅛㅜ다. 	Hynek. 	en	0.000000000
-Hynek.	 	ko	ko	1	0	기호 낀 영어	1	6	ㅗㅛㅜ다. 	Hynek. 	en	0.000000000
+Hynek.	 	ko	ko	0	0	사전 단어	1	6	ㅗㅛㅜ다. 	Hynek. 	en	-9.051624521
+Hynek.	 	ko	ko	1	0	사전 단어	1	6	ㅗㅛㅜ다. 	Hynek. 	en	-9.051624521
 dldp	 	ko	-	0	0	흔한 단어	0					2.487252152
 dldp	 	ko	-	0	1	흔한 단어	0					2.487252152
 2007susqnxj	 	ko	ko	0	0	흔한 단어	0					3.543048680
@@ -2388,7 +2388,7 @@ dir	 	en	ko	0	0	점수	1	4	dir 	약 	ko	0.397475536
 7.4	 	en	ko	1	0	기호·숫자	0					0.000000000
 tkdtmdgkseksms	 	en	en	0	0	사전 단어	1	15	tkdtmdgkseksms 	상승한다는 	ko	5.078292287
 tkdtmdgkseksms	 	en	en	0	1	사전 단어	1	15	tkdtmdgkseksms 	상승한다는 	ko	5.078292287
-m	 	ko	ko	0	0	사전 단어	1	2	ㅡ 	m 	en	-14.414072268
+m	 	ko	ko	0	0	짧음	0					-14.414072268
 1997sus	 	ko	ko	0	0	흔한 단어	0					-0.538483036
 1997sus	 	ko	ko	1	0	흔한 단어	0					-0.538483036
 1997sus	 	en	ko	0	0	기호 낀 영어	1	4	sus 	년 	ko	0.000000000
@@ -3324,8 +3324,8 @@ shqpf	 	en	en	1	0	모음 없는 키	1	6	shqpf 	노벨 	ko	4.180628900
 woeks	 	en	ko	0	0	사전 단어	1	6	woeks 	재단 	ko	0.978301697
 woeks	 	en	ko	0	1	사전 단어	1	6	woeks 	재단 	ko	0.978301697
 van	 	ko	-	0	0	사전 단어	1	3	ㅍ무 	van 	en	-6.759809743
-t	 	ko	en	0	0	사전 단어	1	2	ㅅ 	t 	en	-7.486501033
-t	 	ko	en	1	0	사전 단어	1	2	ㅅ 	t 	en	-7.486501033
+t	 	ko	en	0	0	짧음	0					-7.486501033
+t	 	ko	en	1	0	짧음	0					-7.486501033
 Hoff	 	ko	en	0	0	기호 낀 영어	1	4	ㅙㄹㄹ 	Hoff 	en	0.000000000
 Hoff	 	ko	en	0	1	기호 낀 영어	1	4	ㅙㄹㄹ 	Hoff 	en	0.000000000
 -	 	ko	en	0	0	기호·숫자	0					0.000000000
@@ -4031,8 +4031,8 @@ qkdgiddlsk	 	ko	ko	0	1	흔한 단어	0					4.439103185
 rkxek.	)	ko	ko	0	0	흔한 단어	0					4.695892803
 xdptj	 	en	-	0	0	조사 분할	1	5	dptj 	에서 	ko	2.442095293
 xdptj	 	en	-	1	0	조사 분할	1	5	dptj 	에서 	ko	2.442095293
-yRkwldml	 	en	ko	0	0	조사 분할	1	4	dml 	의 	ko	1.115417707
-yRkwldml	 	en	ko	0	1	조사 분할	1	4	dml 	의 	ko	1.115417707
+yRkwldml	 	en	ko	0	0	점수	1	4	dml 	의 	ko	1.115417707
+yRkwldml	 	en	ko	0	1	깨진 조합	0					1.115417707
 rjflsms	 	en	ko	0	0	모음 없는 키	1	8	rjflsms 	거리는 	ko	4.453010280
 djsm	 	en	ko	0	0	모음 없는 키	1	5	djsm 	어느 	ko	0.488316162
 djsm	 	en	ko	1	0	모음 없는 키	1	5	djsm 	어느 	ko	0.488316162
@@ -4041,8 +4041,8 @@ qkdgiddlsk	 	en	ko	0	1	사전 단어	1	11	qkdgiddlsk 	방향이나 	ko	4.4391031
 rkxek.	)	en	ko	0	0	사전 단어	1	7	rkxek.)	같다.)	ko	4.695892803
 xdptj	 	ko	-	0	0	애매함	0					2.442095293
 xdptj	 	ko	-	1	0	애매함	0					2.442095293
-yRkwldml	 	ko	ko	0	0	조사 분할	1	5	ㅛ까지의 	yRkwl의 	ko	1.115417707
-yRkwldml	 	ko	ko	0	1	조사 분할	1	5	ㅛ까지의 	yRkwl의 	ko	1.115417707
+yRkwldml	 	ko	ko	0	0	애매함	0					1.115417707
+yRkwldml	 	ko	ko	0	1	애매함	0					1.115417707
 gmfreoa	 	ko	-	0	0	애매함	0					1.234493365
 wnd	 	ko	ko	0	0	흔한 단어	0					3.135170829
 wnd	 	ko	ko	1	0	흔한 단어	0					3.135170829
@@ -4121,8 +4121,8 @@ Research	 	en	en	0	1	깨진 조합	0					-7.218263886
 alc	 	ko	en	0	0	흔한 단어	0					0.008492212
 en	 	ko	ko	0	0	짧음	0					-0.220771515
 en	 	ko	ko	1	0	짧음	0					-0.220771515
-rodmll	 	ko	ko	0	0	키 패턴	1	4	개의ㅣ 	rodmll 	en	-1.656265471
-rodmll	 	ko	ko	0	1	키 패턴	1	4	개의ㅣ 	rodmll 	en	-1.656265471
+rodmll	 	ko	ko	0	0	한국어 오타	0					-1.656265471
+rodmll	 	ko	ko	0	1	한국어 오타	0					-1.656265471
 Phantom	 	en	ko	0	0	깨진 조합	0					-8.837461698
 65	 	en	en	0	0	기호·숫자	0					0.000000000
 65	 	en	en	1	0	기호·숫자	0					0.000000000
@@ -4194,8 +4194,8 @@ fhzpt	 	ko	ko	1	0	흔한 단어	0					4.302263665
 ahxj	,	ko	ko	0	0	흔한 단어	0					6.415289963
 ahxj	,	ko	ko	0	1	흔한 단어	0					6.415289963
 tlsrhks	,	ko	ko	0	0	흔한 단어	0					4.638483830
-xxksenfmf	 	ko	ko	0	0	조사 분할	1	5	ㅌ탄두를 	xxksen를 	ko	1.321648266
-xxksenfmf	 	ko	ko	1	0	조사 분할	1	5	ㅌ탄두를 	xxksen를 	ko	1.321648266
+xxksenfmf	 	ko	ko	0	0	애매함	0					1.321648266
+xxksenfmf	 	ko	ko	1	0	애매함	0					1.321648266
 dbwlgkwlaks	 	ko	ko	0	0	흔한 단어	0					4.057436222
 dbwlgkwlaks	 	ko	ko	0	1	흔한 단어	0					4.057436222
 skwdms	 	ko	ko	0	0	흔한 단어	0					4.137721827
@@ -4268,7 +4268,7 @@ Tmldnjtj	 	en	ko	0	0	사전 단어	1	9	Tmldnjtj 	씌워서 	ko	4.800368770
 Tmldnjtj	 	en	ko	1	0	사전 단어	1	9	Tmldnjtj 	씌워서 	ko	4.800368770
 rngksek.	 	en	ko	0	0	사전 단어	1	9	rngksek. 	구한다. 	ko	3.816156445
 rngksek.	 	en	ko	0	1	사전 단어	1	9	rngksek. 	구한다. 	ko	3.816156445
-s	 	ko	ko	0	0	사전 단어	1	2	ㄴ 	s 	en	-5.132023475
+s	 	ko	ko	0	0	짧음	0					-5.132023475
 ekdma	 	ko	-	0	0	흔한 단어	0					1.847188471
 ekdma	 	ko	-	1	0	흔한 단어	0					1.847188471
 dnjsthdls	 	ko	ko	0	0	흔한 단어	0					4.667950598
@@ -5158,7 +5158,7 @@ chrl	(	en	ko	0	0	모음 없는 키	1	5	chrl(	초기(	ko	1.778850315
 chrl	(	en	ko	1	0	모음 없는 키	1	5	chrl(	초기(	ko	1.778850315
 Ndlek.	 	en	ko	0	0	기호 낀 영어	1	6	dlek. 	이다. 	ko	0.000000000
 Ndlek.	 	en	ko	0	1	기호 낀 영어	1	6	dlek. 	이다. 	ko	0.000000000
-t	 	ko	ko	0	0	사전 단어	1	2	ㅅ 	t 	en	-7.486501033
+t	 	ko	ko	0	0	짧음	0					-7.486501033
 0	)	ko	en	0	0	기호·숫자	0					0.000000000
 0	)	ko	en	1	0	기호·숫자	0					0.000000000
 Ndlek.	 	ko	ko	0	0	기호 낀 영어	1	5	ㅜ이다. 	N이다. 	ko	0.000000000
@@ -6283,7 +6283,7 @@ rhrmq	 	en	ko	0	0	모음 없는 키	1	6	rhrmq 	고급 	ko	5.146388935
 rhrmq	 	en	ko	1	0	모음 없는 키	1	6	rhrmq 	고급 	ko	5.146388935
 djsdj	(	en	ko	0	0	모음 없는 키	1	6	djsdj(	언어(	ko	2.773353512
 djsdj	(	en	ko	0	1	모음 없는 키	1	6	djsdj(	언어(	ko	2.773353512
-dPhlsms	 	en	ko	0	0	조사 분할	1	4	sms 	는 	ko	0.884187996
+dPhlsms	 	en	ko	0	0	점수	1	4	sms 	는 	ko	0.884187996
 dptjsms	 	en	en	0	0	모음 없는 키	1	8	dptjsms 	에서는 	ko	3.935847923
 dptjsms	 	en	en	1	0	모음 없는 키	1	8	dptjsms 	에서는 	ko	3.935847923
 tkdydehlwl	 	en	ko	0	0	사전 단어	1	11	tkdydehlwl 	사용되지 	ko	5.150709481
@@ -6598,7 +6598,7 @@ rjenjTdmsk	 	ko	ko	0	0	흔한 단어	0					3.833511245
 rjenjTdmsk	 	ko	ko	1	0	흔한 단어	0					3.833511245
 3rpdladmf	 	ko	ko	0	0	흔한 단어	0					3.761386046
 3rpdladmf	 	ko	ko	0	1	흔한 단어	0					3.761386046
-soofl	 	ko	ko	0	0	키 패턴	1	4	내ㅐ리 	soofl 	en	-2.868882794
+soofl	 	ko	ko	0	0	한국어 오타	0					-2.868882794
 sownaustj	 	ko	ko	0	0	흔한 단어	0					1.411033314
 sownaustj	 	ko	ko	1	0	흔한 단어	0					1.411033314
 ALCS	 	en	ko	0	0	깨진 조합	0					-2.502105011
@@ -6686,8 +6686,8 @@ dbtorrhkdanfrhk	 	en	ko	0	1	키 패턴	1	16	dbtorrhkdanfrhk 	유색광물과 	ko
 tjsrnwhfmf	 	en	ko	0	0	모음 없는 키	1	11	tjsrnwhfmf 	선구조를 	ko	4.922168012
 tnqksehlsek.	 	en	ko	0	0	사전 단어	1	13	tnqksehlsek. 	수반된다. 	ko	5.324144295
 tnqksehlsek.	 	en	ko	1	0	사전 단어	1	13	tnqksehlsek. 	수반된다. 	ko	5.324144295
-m	,	ko	ko	0	0	사전 단어	1	2	ㅡ,	m,	en	-14.414072268
-m	,	ko	ko	0	1	사전 단어	1	2	ㅡ,	m,	en	-14.414072268
+m	,	ko	ko	0	0	짧음	0					-14.414072268
+m	,	ko	ko	0	1	짧음	0					-14.414072268
 kmdlau	 	ko	ko	0	0	조사 분할	1	5	ㅏㅡ이며 	km이며 	ko	-4.523350174
 rnrwp	 	ko	-	0	0	흔한 단어	0					3.858130071
 rnrwp	 	ko	-	1	0	흔한 단어	0					3.858130071
@@ -10553,7 +10553,7 @@ dlTsmss	 	en	ko	0	0	점수	1	8	dlTsmss 	있는ㄴ 	ko	0.897150350
 dlTsmss	 	en	ko	1	0	깨진 조합	0					0.897150350
 qmfkdnwjrk	 	en	ko	0	0	모음 없는 키	1	11	qmfkdnwjrk 	브라우저가 	ko	5.293605078
 qmfkdnwjrk	 	en	ko	0	1	모음 없는 키	1	11	qmfkdnwjrk 	브라우저가 	ko	5.293605078
-DSidpsms	 	ko	-	0	0	기호 낀 영어	1	5	ㅇ냐에는 	DSi에는 	ko	0.000000000
+DSidpsms	 	ko	-	0	0	조사 분할	1	5	ㅇ냐에는 	DSi에는 	ko	0.225065857
 DSi	 	ko	ko	0	0	기호 낀 영어	1	3	ㅇ냐 	DSi 	en	0.000000000
 DSi	 	ko	ko	1	0	기호 낀 영어	1	3	ㅇ냐 	DSi 	en	0.000000000
 dutjd	 	ko	ko	0	0	흔한 단어	0					3.274981457
@@ -12409,8 +12409,8 @@ rhkwjddms	 	ko	ko	0	0	흔한 단어	0					4.780966641
 ch	 	ko	ko	0	0	짧음	0					0.289640550
 ch	 	ko	ko	0	1	짧음	0					0.289640550
 gusalruddyd	 	ko	ko	0	0	애매함	0					2.206191657
-rvhnawlf	 	ko	ko	0	0	키 패턴	1	6	ㄱ포ㅜㅁ질 	rvhnawlf 	en	-2.429439552
-rvhnawlf	 	ko	ko	1	0	키 패턴	1	6	ㄱ포ㅜㅁ질 	rvhnawlf 	en	-2.429439552
+rvhnawlf	 	ko	ko	0	0	한국어 오타	0					-2.429439552
+rvhnawlf	 	ko	ko	1	0	한국어 오타	0					-2.429439552
 rlrP	 	ko	ko	0	0	흔한 단어	0					3.488508451
 rlrP	 	ko	ko	0	1	흔한 단어	0					3.488508451
 fpswmdml	 	ko	ko	0	0	흔한 단어	0					4.378205137
@@ -15953,7 +15953,7 @@ gotjrgkf	 	en	ko	0	0	사전 단어	1	9	gotjrgkf 	해석할 	ko	4.625959974
 gotjrgkf	 	en	ko	1	0	사전 단어	1	9	gotjrgkf 	해석할 	ko	4.625959974
 HTMLdmf	 	ko	ko	0	0	기호 낀 영어	1	4	ㅗ씌을 	HTML을 	ko	0.000000000
 HTMLdmf	 	ko	ko	0	1	기호 낀 영어	1	4	ㅗ씌을 	HTML을 	ko	0.000000000
-dvdps	,	ko	-	0	0	키 패턴	1	4	ㅇㅍ엔,	dvdps,	en	-3.805090485
+dvdps	,	ko	-	0	0	한국어 오타	0					-3.805090485
 eotkrhks	,	ko	ko	0	0	흔한 단어	0					3.933815444
 eotkrhks	,	ko	ko	1	0	흔한 단어	0					3.933815444
 trP	 	ko	ko	0	0	애매함	0					-6.525831098
@@ -16661,8 +16661,8 @@ sof	 	en	ko	0	1	사전 단어	1	4	sof 	낼 	ko	0.571390694
 ROM	(	ko	ko	0	0	사전 단어	1	3	꺠ㅡ(	ROM(	en	-8.999151851
 NOR	 	ko	en	0	0	사전 단어	1	4	ㅜㅒㄲ 	NOR 	en	-16.741558583
 NOR	 	ko	en	1	0	사전 단어	1	4	ㅜㅒㄲ 	NOR 	en	-16.741558583
-Flashdlf	 	ko	en	0	0	기호 낀 영어	1	4	림노일 	Flashdlf 	en	0.000000000
-Flashdlf	 	ko	en	0	1	기호 낀 영어	1	4	림노일 	Flashdlf 	en	0.000000000
+Flashdlf	 	ko	en	0	0	애매함	0					1.260375810
+Flashdlf	 	ko	en	0	1	애매함	0					1.260375810
 NAND	 	ko	ko	0	0	사전 단어	1	3	ㅜ뭉 	NAND 	en	-9.059145664
 Flash	 	ko	en	0	0	기호 낀 영어	1	3	림노 	Flash 	en	0.000000000
 Flash	 	ko	en	1	0	기호 낀 영어	1	3	림노 	Flash 	en	0.000000000
@@ -18628,7 +18628,7 @@ qndrhldp	 	en	ko	0	0	모음 없는 키	1	9	qndrhldp 	붕괴에 	ko	4.025525257
 qndrhldp	 	en	ko	1	0	모음 없는 키	1	9	qndrhldp 	붕괴에 	ko	4.025525257
 cmrwjdfiddlek.	 	en	ko	0	0	키 패턴	1	15	cmrwjdfiddlek. 	측정량이다. 	ko	3.140269656
 cmrwjdfiddlek.	 	en	ko	0	1	키 패턴	1	15	cmrwjdfiddlek. 	측정량이다. 	ko	3.140269656
-Bqdms	 	ko	ko	0	0	기호 낀 영어	1	4	ㅠㅂ은 	Bq은 	ko	0.000000000
+Bqdms	 	ko	ko	0	0	조사 분할	1	4	ㅠㅂ은 	Bq은 	ko	-3.490884633
 3auddms	 	ko	-	0	0	흔한 단어	0					2.032281834
 3auddms	 	ko	-	1	0	흔한 단어	0					2.032281834
 cldghfhtj	,	ko	ko	0	0	흔한 단어	0					4.262752373
@@ -19513,12 +19513,12 @@ todtjdehlf	 	en	ko	0	0	사전 단어	1	11	todtjdehlf 	생성될 	ko	3.263386701
 todtjdehlf	 	en	ko	1	0	사전 단어	1	11	todtjdehlf 	생성될 	ko	3.263386701
 djqtdmadmf	 	en	ko	0	0	사전 단어	1	11	djqtdmadmf 	없음을 	ko	4.597908124
 djqtdmadmf	 	en	ko	0	1	사전 단어	1	11	djqtdmadmf 	없음을 	ko	4.597908124
-Lasms	 	ko	-	0	0	기호 낀 영어	1	4	ㅣㅁ는 	La는 	ko	0.000000000
+Lasms	 	ko	-	0	0	조사 분할	1	4	ㅣㅁ는 	La는 	ko	-5.780248317
 180m	 	ko	ko	0	0	기호 낀 영어	1	2	ㅡ 	m 	en	0.000000000
 180m	 	ko	ko	1	0	기호 낀 영어	1	2	ㅡ 	m 	en	0.000000000
 Tacjfja	 	ko	en	0	0	조사 분할	1	5	ㅆㅁ처럼 	Ta처럼 	ko	1.610007143
 Tacjfja	 	ko	en	0	1	조사 분할	1	5	ㅆㅁ처럼 	Ta처럼 	ko	1.610007143
-r	 	ko	ko	0	0	사전 단어	1	2	ㄱ 	r 	en	-6.553092150
+r	 	ko	ko	0	0	짧음	0					-6.553092150
 dnjswkdml	 	ko	-	0	0	흔한 단어	0					5.885243546
 dnjswkdml	 	ko	-	1	0	흔한 단어	0					5.885243546
 qusghktlzlrh	,	ko	ko	0	0	흔한 단어	0					5.309517456
@@ -19678,7 +19678,7 @@ rkquqekrh	 	en	ko	0	0	키 패턴	1	10	rkquqekrh 	가볍다고 	ko	6.137176112
 rkquqekrh	 	en	ko	1	0	키 패턴	1	10	rkquqekrh 	가볍다고 	ko	6.137176112
 10djrkL	,	ko	ko	0	0	기호 낀 영어	1	2	ㅣ,	L,	en	0.000000000
 10djrkL	,	ko	ko	0	1	기호 낀 영어	1	2	ㅣ,	L,	en	0.000000000
-505akst	,	ko	ko	0	0	기호 낀 영어	1	3	만ㅅ,	akst,	en	0.000000000
+505akst	,	ko	ko	0	0	애매함	0					-2.710218451
 No	 	en	-	0	0	짧음	0					-14.592898924
 No	 	en	-	1	0	짧음	0					-14.592898924
 genre	,	en	en	0	0	깨진 조합	0					-8.072501184

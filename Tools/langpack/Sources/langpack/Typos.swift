@@ -24,6 +24,8 @@ enum Typos {
         case extra = "옆 키 더 누름"
         case swapped = "두 키 순서 바뀜"
         case startMissed = "앞 키 놓침"
+        /// Shift held a moment long on a consonant (느낌을 as Smrladmf, 드릴께요 as emflfRpDy).
+        case shiftHeld = "Shift 눌린 채"
     }
 
     /// The keys with one slip, picked by the word itself so the run is the same every time.
@@ -46,6 +48,14 @@ enum Typos {
             // The keys of the first syllable or two never reached the app (된다는 seen as se…).
             let drop = min(k.count - 2, 2 + seed % 2)
             k.removeFirst(drop)
+        case .shiftHeld:
+            // A consonant before a vowel, on a key Shift does nothing to in Korean.
+            let starts = k.indices.dropLast().filter { i in
+                !"QWERTOPqwertop".contains(k[i]) && !"yuiophjklbnm".contains(k[i]) && "yuiophjklbnm".contains(k[i + 1])
+            }
+            guard !starts.isEmpty else { return nil }
+            let i = starts[seed % starts.count]
+            k[i] = Character(k[i].uppercased())
         }
         return String(k)
     }
@@ -100,6 +110,32 @@ enum Typos {
             guard let t = tally[slip] else { continue }
             let top = (examples[slip] ?? []).sorted { $0.1 > $1.1 }.prefix(6).map { $0.0 }.joined(separator: ", ")
             print("\(slip.rawValue)\t\(String(format: "%.2f%%", t.switched / max(t.total, 1) * 100))\t\(top)")
+        }
+
+        // At the word's end: the slip left as the person typed it, or made into English (or a
+        // part of it: 드릴RPDy) by the app. Typed after 이건 in Korean mode, as the app sees it.
+        print("\n한국어 오타가 단어 끝에서 영어(또는 일부 영어)로 바뀜")
+        var ended: [Slip: (worse: Double, total: Double)] = [:]
+        var endedExamples: [Slip: [(String, Double)]] = [:]
+        for (word, count) in korean {
+            guard let keys = TwoSetKorean.decompose(word)?.typedText else { continue }
+            for slip in Slip.allCases {
+                guard let typed = slipped(keys, slip), typed.allSatisfy({ $0.isASCII && $0.isLetter }) else { continue }
+                let outcome = Simulation.run("이건 " + typed, policy: .allKorean, decider: decider, terminal: false, goBack: false)
+                let last = outcome.typed.split(separator: " ").last.map(String.init) ?? ""
+                var t = ended[slip, default: (0, 0)]
+                t.total += count
+                if last.contains(where: { $0.isASCII && $0.isLetter }) {
+                    t.worse += count
+                    endedExamples[slip, default: []].append(("\(word)→\(last)", count))
+                }
+                ended[slip] = t
+            }
+        }
+        for slip in Slip.allCases {
+            guard let t = ended[slip] else { continue }
+            let top = (endedExamples[slip] ?? []).sorted { $0.1 > $1.1 }.prefix(8).map { $0.0 }.joined(separator: ", ")
+            print("\(slip.rawValue)\t\(String(format: "%.2f%%", t.worse / max(t.total, 1) * 100))\t\(top)")
         }
 
         // The other side: words in the wrong mode, switched before they end.

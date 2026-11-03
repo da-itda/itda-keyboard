@@ -53,7 +53,7 @@ struct TypingSessionTests {
         // A word left as typed and switched by hand was missed; switched straight back,
         // that is withdrawn.
         time += 1
-        #expect(type("xptmxm ", &session, mode: .korean, at: &time).isEmpty)
+        #expect(type("wlqrk ", &session, mode: .korean, at: &time).isEmpty)
         let fix = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
         let fixed = session.finished(fix, carried: fix.choices.first { $0.screen == .korean })
         #expect(fixed.correction == .missed(.korean))
@@ -170,6 +170,49 @@ struct TypingSessionTests {
         for _ in 0..<8 { time += 0.1; _ = session.key(.backspace, screen: .korean, inTerminal: true, at: time) }
         _ = type("useremfdl ", &session, mode: .korean, at: &time)
         #expect(session.learned["useremfdl"] == nil)
+    }
+
+    /// Real use, 2026-11-03: the switch pressed right after a word left right (이것을, 폰트는),
+    /// nothing typed since, is for the next word's language; it flipped the word before.
+    /// With no word at all it goes over too.
+    @Test func theSwitchAfterARightWordIsForTheNextWord() throws {
+        var session = try session()
+        var time = 0.0
+        #expect(type("rmflrh dlrjtdmf ", &session, mode: .korean, at: &time).isEmpty)
+        let press = session.switchPressed(at: time + 0.3, inTerminal: true) { nil }
+        #expect(press.conversion == nil)
+        #expect(press.toggleSource)
+        // A word left that may well be the other language's is still the switch's (so is 내).
+        #expect(type("so ", &session, mode: .korean, at: &time).isEmpty)
+        let fix = session.switchPressed(at: time + 0.3, inTerminal: true) { nil }
+        #expect(fix.conversion?.choices.first { $0.screen == .korean }?.plan.insert == "so ")
+        var empty = try self.session()
+        let nothing = empty.switchPressed(at: 1, inTerminal: true) { nil }
+        #expect(nothing.conversion == nil && nothing.toggleSource)
+    }
+
+    /// Real use: ⌫ back into a word and the rest typed again (어려울것 to 어, then 렵다고;
+    /// 모르셨다는 to 르, then 셨다는) is no word of its own: it was switched to English
+    /// while typed, and at its end taken for one.
+    @Test func keysTypedOnToAWordAreLeft() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        #expect(type("djfudnfrjt ", &session, mode: .korean, at: &time).isEmpty)
+        for _ in 0..<4 { time += 0.1; _ = session.key(.backspace, screen: .korean, inTerminal: true, at: time) }
+        let conversions = type("fuqekrh ", &session, mode: .korean, at: &time)
+        #expect(conversions.isEmpty, "\(conversions.map { $0.choices.map(\.plan.insert) })")
+        #expect(session.line.text.hasSuffix("어렵다고 "), "\(session.line.text)")
+    }
+
+    /// Real use: a word taught as English switches as soon as its keys are all typed, even
+    /// two (ㅖㅊ for PC, pressed for by hand three times running).
+    @Test func aTaughtShortWordSwitchesWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        session.learned["pc"] = .english
+        var time = 0.0
+        let conversions = type("PC", &session, mode: .korean, at: &time)
+        #expect(conversions.first?.kind == .whileTyping)
+        #expect(conversions.first?.choices.first?.plan.insert == "PC")
     }
 
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.

@@ -46,6 +46,9 @@ public struct Decider: Sendable {
         public var earlyUntil = 4
         /// The first keys switch only when they start a word of the other language as well.
         public var earlyNeedsStart = true
+        /// A broken word on a Korean screen one slip from a Korean word this common is that
+        /// word mistyped, left as typed (`koreanSlip`).
+        public var slipKorean = 30.0
 
         public init() {}
     }
@@ -69,6 +72,7 @@ public struct Decider: Sendable {
         case mixed = "영어+한국어"
         case installed = "설치된 프로그램"
         case noVowel = "모음 없는 키"
+        case koreanTypo = "한국어 오타"
         /// The rules said one thing, the score with the word before another.
         case score = "점수"
     }
@@ -166,8 +170,10 @@ public struct Decider: Sendable {
                         afterClosing: Bool = false) -> Verdict {
         let rules = ruleVerdict(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
                                 inTerminal: inTerminal, afterClosing: afterClosing)
+        // Shift held by mistake and the word left Korean: not the score's to make English.
+        if withoutStrayShift(word, screen: screen) != word, rules.plan == nil { return rules }
         guard let wordScore, !inTerminal, !afterClosing,
-              ![.learned, .installed, .chat, .notALetterWord, .command].contains(rules.reason),
+              ![.learned, .installed, .chat, .notALetterWord, .command, .koreanTypo].contains(rules.reason),
               let signals = signals(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
                                     ruleConverts: rules.plan != nil)
         else { return rules }
@@ -192,6 +198,11 @@ public struct Decider: Sendable {
             // A common Korean word with a capital in it is Shift held by mistake (잇는 as
             // dltSms), no English: the examples hold no stray Shift to learn that from.
             guard !(rules.reason == .commonWord && signals[8] == 1) else { return rules }
+            // Nor a Korean word with a slip in it (ㄷ해ㅏㄴ for 대한).
+            if screen == .korean, let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing),
+               isKoreanTypo(String(piece)) {
+                return rules
+            }
             // An English head the pack knows keeps its particle apart (36cmdp is 36cm에).
             guard let plan = ManualConversion.plan(word: word, trailing: trailing, screen: screen,
                                                    splitParticle: signals[16] == 1)
@@ -215,6 +226,20 @@ public struct Decider: Sendable {
     public func ruleVerdict(word: String, trailing: String, screen: InputMode,
                             previousWasKorean: Bool? = nil, inTerminal: Bool = false,
                             afterClosing: Bool = false) -> Verdict {
+        // Judged without a Shift held by mistake, as long as that leaves it Korean: a word that
+        // still comes out English had its capitals on purpose (Wi-Fi, Amaury의).
+        let lowered = withoutStrayShift(word, screen: screen)
+        if lowered != word {
+            let verdict = rules(word: lowered, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
+                                inTerminal: inTerminal, afterClosing: afterClosing)
+            if !(verdict.plan?.insert.contains(where: { $0.isASCII && $0.isLetter }) ?? false) { return verdict }
+        }
+        return rules(word: word, trailing: trailing, screen: screen, previousWasKorean: previousWasKorean,
+                     inTerminal: inTerminal, afterClosing: afterClosing)
+    }
+
+    private func rules(word: String, trailing: String, screen: InputMode, previousWasKorean: Bool?, inTerminal: Bool,
+                       afterClosing: Bool) -> Verdict {
         // ㅋㅋ, ㅠ_ㅠ, 개꿀잼ㅋㅋ, 감동.ㅠㅠ typed in Korean mode: chat, on purpose.
         // Not an English word, or one with a particle, whose Korean reading only looks like a
         // face (commandfmf is 채ㅡㅡ뭉를, command를).
@@ -257,6 +282,16 @@ public struct Decider: Sendable {
         // was typed for English: DNAdml is DNA의, not 움의.
         let englishCapital = piece.contains { $0.isUppercase && !"QWERTOP".contains($0) }
         let afterDigit = ManualConversion.pieceFollowsDigit(word: word, trailing: trailing)
+        // A Korean word with a slip in it, on a Korean screen: left as typed unless the English
+        // is for sure (a common word, taught, a program, capitals). Asked only where a rule
+        // would convert.
+        var slipChecked: Bool?
+        func koreanTypo() -> Bool {
+            if let slipChecked { return slipChecked }
+            let typo = screen == .korean && isKoreanTypo(String(piece))
+            slipChecked = typo
+            return typo
+        }
 
         if afterClosing, screen == .english, !broken, JosaSplitter.particles.contains(koreanForm) {
             return verdict(true, .particle)
@@ -305,9 +340,11 @@ public struct Decider: Sendable {
                !(afterDigit && englishForm == "th") {
                 return verdict(true, .shortKorean)
             }
-            // One key alone first on a terminal's line (ㅊ) is no command: left as typed.
+            // One key alone first on a terminal's line (ㅊ) is no command: left as typed. One
+            // key alone is English only as a or I, or a capital (R): ㅅ is a slip, not t.
             let obvious = screen == .korean && broken && english >= thresholds.veryCommonEnglish
                 && !(keys.count == 1 && inTerminal && previousWasKorean == nil)
+                && (keys.count > 1 || ["a", "i"].contains(englishForm) || piece.first?.isUppercase == true)
             return verdict(obvious, obvious ? .knownWord : .tooShort)
         }
 
@@ -327,14 +364,14 @@ public struct Decider: Sendable {
            screen == .english || headCanBeEnglish(split.head, previousWasKorean: previousWasKorean) {
             splitHead = split.head.count
             let evidence = englishEvidence(split.head)
-            if evidence == .known { return verdict(true, .particle) }
+            if evidence == .known, !koreanTypo() || isSurelyEnglish(split.head) { return verdict(true, .particle) }
             // A head that only looks English: a listed word with a Korean word after it
             // explains the keys better.
             if let mixedTail {
                 tailKeys = mixedTail
                 return verdict(true, .mixed)
             }
-            if evidence == .pattern && english < thresholds.knownEnglish && previousWasKorean != false {
+            if evidence == .pattern && english < thresholds.knownEnglish && previousWasKorean != false && !koreanTypo() {
                 return verdict(true, .particle)
             }
         }
@@ -392,14 +429,14 @@ public struct Decider: Sendable {
             let rareInKorean = keys.count <= 4 && !englishCapital
                 && (previousWasKorean == true && english < thresholds.typoGuardEnglish
                     || previousWasKorean == nil && english < thresholds.knownEnglish)
-            if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord, !rareInKorean {
+            if english >= thresholds.knownEnglish, broken || margin < -thresholds.withWord, !rareInKorean, !koreanTypo() {
                 return verdict(true, .knownWord)
             }
             // Shift on a key it changes (ㄲ, ㅖ) in syllables that all hold: typed for
             // Korean, the Shift held a moment long (RPthr is 계속).
             let koreanShift = piece.contains { "QWERTOP".contains($0) } && !broken
             if margin < -thresholds.withoutWord, !(rareInKorean && broken), !koreanShift || english >= thresholds.knownEnglish {
-                return verdict(true, .keyPattern)
+                return verdict(!koreanTypo(), koreanTypo() ? .koreanTypo : .keyPattern)
             }
             return verdict(false, .unclear)
         }
@@ -445,6 +482,16 @@ public struct Decider: Sendable {
     /// whose other reading is far likelier. A word kept in this language (learned, or a
     /// program's name in English mode) that starts so is left alone.
     public func earlyOtherLanguage(word: String, screen: InputMode, bias: Double = 0) -> Bool {
+        // A word taught as the other language switches as soon as its keys are all there, even
+        // two (ㅖㅊ is PC), when they start no word of this language and no taught word of it.
+        let form = word.lowercased()
+        if word.count >= 2, word.allSatisfy({ $0.isASCII && $0.isLetter }), let meant = learned[form], meant != screen,
+           !learned.contains(where: { $0.value == screen && $0.key.hasPrefix(form) }) {
+            switch screen {
+            case .korean: if !koreanStarts.anyWord(startingWith: Self.koreanKeys(word)) { return true }
+            case .english: if !englishStarts.anyWord(startingWith: form) { return true }
+            }
+        }
         guard (thresholds.earlyFrom...thresholds.earlyUntil).contains(word.count),
               word.allSatisfy({ $0.isASCII && $0.isLetter })
         else { return false }
@@ -459,7 +506,6 @@ public struct Decider: Sendable {
             else { return false }
         case .english: guard !word.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) else { return false }
         }
-        let form = word.lowercased()
         guard !learned.contains(where: { $0.value == screen && $0.key.hasPrefix(form) }),
               screen == .korean || !fixedEnglish.contains(where: { $0.hasPrefix(form) })
         else { return false }
@@ -731,9 +777,14 @@ public struct Decider: Sendable {
                     english = true
                 } else if !broken, koreanWord {
                     english = false
-                } else if (afterDigit && units.contains(lower))
-                            || (broken && (englishCount >= thresholds.knownEnglish || part.text.count <= 2
-                                           || englishMargin(part.text) > thresholds.withWord)) {
+                } else if afterDigit && units.contains(lower) {
+                    english = true
+                } else if broken, !(afterDigit && preferredSplit(part.text, afterDigit: true).map { units.contains($0.head.lowercased()) } == true),
+                          isKoreanTypo(part.text) {
+                    // A Korean word with a slip (1명ㅇ이라고): the person's typo, left.
+                    return nil
+                } else if broken && (englishCount >= thresholds.knownEnglish || part.text.count <= 2
+                                     || englishMargin(part.text) > thresholds.withWord) {
                     // Broken and English-looking: a Korean typo is broken too.
                     english = true
                 } else if broken, isLast, let josa = preferredSplit(part.text, afterDigit: afterDigit),
@@ -789,12 +840,52 @@ public struct Decider: Sendable {
 
     enum Evidence { case none, pattern, known }
 
+    /// Keys on a Korean screen that are a Korean word with one slip, and English for sure
+    /// neither by capitals nor by being common, taught, a program or a command. Four keys at
+    /// least: a shorter word is near too much Korean (cpp is one key from 체, ssh from 노).
+    func isKoreanTypo(_ piece: String) -> Bool {
+        let form = piece.lowercased()
+        guard piece.count >= 4, learned[form] == nil, !fixedEnglish.contains(form), !terminalCommands.contains(form)
+        else { return false }
+        return !piece.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) })
+            && englishWords.count(form) < thresholds.commonEnglish && koreanSlip(of: piece) != nil
+    }
+
+    /// English for sure whatever the keys look like: taught, a program's name, common, or
+    /// an abbreviation in capitals.
+    func isSurelyEnglish(_ head: String) -> Bool {
+        let form = head.lowercased()
+        return learned[form] == .english || fixedEnglish.contains(form)
+            || englishWords.count(form) >= thresholds.commonEnglish
+            || head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) })
+    }
+
+    /// `word` with the capitals of Shift held by mistake while typing Korean taken off
+    /// (`onlyStrayShift`), when the keys make whole syllables and no English word.
+    func withoutStrayShift(_ word: String, screen: InputMode) -> String {
+        guard screen == .korean, word.count >= 4, Self.onlyStrayShift(word), englishWords.count(word.lowercased()) < thresholds.knownEnglish,
+              learned[word.lowercased()] == nil
+        else { return word }
+        let lowered = Self.koreanKeys(word)
+        let letters = lowered.split(whereSeparator: { !($0.isASCII && $0.isLetter) })
+        guard letters.allSatisfy({ run in
+            KeyStroke.keys(typed: run).map { !TwoSetKorean.compose($0).contains(where: ManualConversion.isLoneJamo) } ?? false
+        }) else { return word }
+        return lowered
+    }
+
     /// How sure it is that the part before a particle is English: learned, listed or an
     /// acronym (known), or only keys that look English (pattern).
     func englishEvidence(_ head: String) -> Evidence {
         let form = head.lowercased()
-        if learned[form] == .english || fixedEnglish.contains(form)
-            || englishWords.count(form) >= thresholds.knownEnglish { return .known }
+        if learned[form] == .english || fixedEnglish.contains(form) { return .known }
+        // Shift on a double-consonant key inside lower case, and no other capital, is Korean
+        // (ㄲ in dlR는, ㅆ in dpT는); a name starts with its capital (OpenWrt), an abbreviation
+        // has others (IgE), and common English may have one (iPhone).
+        if head.contains(where: { "QWERTOP".contains($0) }), head.first?.isLowercase == true,
+           !head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }),
+           englishWords.count(form) < thresholds.commonEnglish { return .none }
+        if englishWords.count(form) >= thresholds.knownEnglish { return .known }
         // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
         if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return .known }
         guard head.count >= 2 else { return .none }

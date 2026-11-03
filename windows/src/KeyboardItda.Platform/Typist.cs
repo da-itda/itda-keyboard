@@ -370,6 +370,7 @@ public sealed class Typist : IDisposable
         if (effects.Note is { } note)
             Log($"단어 {(note.Screen == InputMode.Korean ? "한" : "영")} {note.Reason} {note.Margin:F2}{(note.Converted ? " → 변환" : "")}{(Verbose || LogWords ? $" {note.Word}" : "")}");
         if (effects.Conversion is { } conversion) jobs.Add(() => Convert(conversion));
+        if (effects.ToggleSource) jobs.Add(ToggleMode);
         if (effects.Note is not null) jobs.Add(() => ConfirmMode(0));
     }
 
@@ -386,6 +387,16 @@ public sealed class Typist : IDisposable
             Log($"스위치 {effects.Conversion?.Kind.ToString() ?? "-"}");
             CarryOut(effects);
         }
+    }
+
+    /// <summary>The switch with no word to fix: the other language from here on, as a 한/영 key would.</summary>
+    private void ToggleMode()
+    {
+        var target = KoreanIme.Front();
+        if (!KoreanIme.IsKorean(target) || KoreanIme.Read(target) is not { } state) return;
+        KoreanIme.Switch(target, hangul: !state.Hangul);
+        lock (gate) mode = state.Hangul ? InputMode.English : InputMode.Korean;
+        Log($"스위치 한/영 전환 → {(state.Hangul ? "영" : "한")}");
     }
 
     private static bool Shows(string screen, string expected, InputMode typedIn) =>
