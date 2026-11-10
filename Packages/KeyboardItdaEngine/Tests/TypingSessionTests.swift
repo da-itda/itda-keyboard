@@ -215,6 +215,82 @@ struct TypingSessionTests {
         #expect(conversions.first?.choices.first?.plan.insert == "PC")
     }
 
+    /// Real use (2026-11-09): 해주세요 with a key missed (gon…) switched to English at its
+    /// third key after a Korean word, and the rest came out gonwtpdy.
+    @Test func aMissedKeyInKoreanIsNoSwitch() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        let typed = typeFollowing("wprhdehlwl dksgehfhr gonwtpdy ", &session, from: .korean, at: &time)
+        #expect(!typed.conversions.contains { $0.kind == .whileTyping }, "\(typed.shown)")
+        #expect(!typed.shown.contains("gon"), "\(typed.shown)")
+    }
+
+    /// Real use (2026-11-04, 11-10): the space after a word switched while typed put back
+    /// as typed what was no word there: 삼부골2로 as tkaqnrhf2로, ssh에 as ㄴ노에.
+    @Test func theSpaceKeepsAWordSwitchedWhileTyped() throws {
+        var session = try session(whileTyping: true)
+        var time = 0.0
+        var notes: [String] = []
+        for character in "tkaqnrhf2fh " {
+            time += 0.1
+            let mode: InputMode = notes.isEmpty && session.buffer.current.count < 3 ? .english : .korean
+            let effects = session.key(character == " " ? .boundary(" ") : .letter(character), screen: mode,
+                                      inTerminal: false, at: time)
+            if let conversion = effects.conversion {
+                if conversion.kind == .automatic { session.dropWord() }
+                _ = session.finished(conversion, carried: conversion.choices.first)
+                notes.append(conversion.choices.first?.plan.insert ?? "")
+            }
+        }
+        #expect(!notes.contains { $0.contains("tkaqnrhf") }, "\(notes)")
+        #expect(session.line.text.hasSuffix("삼부골2로 "), "\(session.line.text)")
+
+        var other = try self.session(whileTyping: true)
+        let typed = typeFollowing("dlrjs sshdp ", &other, from: .korean, at: &time)
+        #expect(!typed.shown.contains("ㄴ노"), "\(typed.shown)")
+    }
+
+    /// Real use (2026-11-09): sns switched by hand from 눈 went back to 눈 at the space, five
+    /// times. As the switch left it, it stays, and is learned.
+    @Test func aWordSwitchedByHandStaysAtTheSpace() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("sns", &session, mode: .korean, at: &time)
+        let switched = pressSwitch(&session, shown: .korean, at: time + 0.3)
+        #expect(switched.conversion?.choices.first { $0.screen == .korean }?.plan.insert == "sns")
+        time += 0.5
+        let effects = session.key(.boundary(" "), screen: .english, inTerminal: true, at: time)
+        #expect(effects.conversion == nil)
+        #expect(session.learned["sns"] == .english)
+    }
+
+    /// Real use (2026-11-10): ego typed on to 사용했다는 (⌫ back into it), then the switch:
+    /// it took all of 사용했다는ㄷ해 and learned it as English.
+    @Test func theSwitchTakesOnlyKeysTypedOnToAWord() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("tkdydgoTeksms ", &session, mode: .korean, at: &time)
+        keys([.backspace], &session, mode: .korean, at: &time)
+        _ = type("ego ", &session, mode: .korean, at: &time)
+        keys([.backspace], &session, mode: .korean, at: &time)
+        let switched = pressSwitch(&session, shown: .korean, at: time + 0.5)
+        let plan = try #require(switched.conversion?.choices.first?.plan)
+        #expect(plan.expectedOnScreen == "ㄷ해" && plan.insert == "ego", "\(plan)")
+        #expect(switched.effects.learned.isEmpty)
+    }
+
+    /// A word the session switched, gone back over and typed again as another word in the
+    /// mode the switch left: judged as any word (해주세요 typed gowntpdy in English mode).
+    @Test func aWordTypedOverASwitchIsJudged() throws {
+        var session = try session()
+        var time = 0.0
+        let first = type("apple ", &session, mode: .korean, at: &time)
+        #expect(first.first?.choices.first?.plan.insert == "apple ")
+        keys(Array(repeating: .backspace, count: 6), &session, mode: .english, at: &time)
+        let second = type("gowntpdy ", &session, mode: .english, at: &time)
+        #expect(second.first?.choices.first?.plan.insert == "해주세요 ", "\(second.map { $0.choices.map(\.plan) })")
+    }
+
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
     @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
         var session = try session()

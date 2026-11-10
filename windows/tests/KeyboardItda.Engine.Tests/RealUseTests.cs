@@ -83,4 +83,87 @@ public class RealUseTests
         Assert.Equal(TypingSession.Kind.WhileTyping, conversions.First().Kind);
         Assert.Equal("PC", conversions.First().Choices[0].Plan.Insert);
     }
+
+    // Real use 2026-11-09/10: the space after a switch, a key missed in Korean, a word switched by hand, keys
+    // typed on to a word, and a word typed over a conversion (TypingSessionTests in Swift).
+
+    [Fact]
+    public void TheSpaceKeepsAWordSwitchedWhileTyped()
+    {
+        var session = new TypingSession(Pack) { SwitchWhileTyping = true };
+        var time = 0.0;
+        var inserts = new List<string>();
+        foreach (var character in "tkaqnrhf2fh ")
+        {
+            time += 0.1;
+            var mode = inserts.Count == 0 && session.Buffer.Current.Length < 3 ? InputMode.English : InputMode.Korean;
+            var key = character == ' ' ? TypingSession.Key.BoundaryKey(' ') : TypingSession.Key.LetterKey(character);
+            var effects = session.KeyPressed(key, mode, false, time);
+            if (effects.Conversion is not { } conversion) continue;
+            if (conversion.Kind == TypingSession.Kind.Automatic) session.DropWord();
+            session.Finished(conversion, conversion.Choices.FirstOrDefault());
+            inserts.Add(conversion.Choices.FirstOrDefault()?.Plan.Insert ?? "");
+        }
+        Assert.DoesNotContain(inserts, i => i.Contains("tkaqnrhf"));
+        Assert.EndsWith("삼부골2로 ", session.Line.Text);
+        Assert.Equal("ssh에", ShownAfter("sshdp"));
+    }
+
+    private static string ShownAfter(string keys)
+    {
+        var verdict = Pack.Judge(keys, " ", InputMode.Korean, previousWasKorean: true);
+        var shown = TypingSession.Reading(keys, InputMode.Korean) + " ";
+        return (verdict.Plan is { } plan ? shown[..^plan.DeleteCount] + plan.Insert : shown).Trim();
+    }
+
+    [Fact]
+    public void AMissedKeyInKoreanIsNoSwitch()
+    {
+        Assert.True(Pack.MissedKeyOfKorean("gon"));
+        Assert.False(Pack.MissedKeyOfKorean("you"));
+        var session = new TypingSession(Pack) { SwitchWhileTyping = true };
+        var time = 0.0;
+        Assert.DoesNotContain(Type("wprhdehlwl dksgehfhr gonwtpdy ", session, InputMode.Korean, ref time),
+                              c => c.Kind == TypingSession.Kind.WhileTyping);
+    }
+
+    [Fact]
+    public void AWordSwitchedByHandStaysAtTheSpace()
+    {
+        var session = new TypingSession(Pack) { SwitchWhileTyping = false };
+        var time = 0.0;
+        Type("sns", session, InputMode.Korean, ref time);
+        var press = session.SwitchPressed(time + 0.3, true, () => null);
+        var choice = press.Conversion!.Choices.First(c => c.Screen == InputMode.Korean);
+        Assert.Equal("sns", choice.Plan.Insert);
+        session.Finished(press.Conversion, choice);
+        var end = session.KeyPressed(TypingSession.Key.BoundaryKey(' '), InputMode.English, true, time + 0.5);
+        Assert.Null(end.Conversion);
+        Assert.Equal(InputMode.English, session.Learned["sns"]);
+    }
+
+    [Fact]
+    public void TheSwitchTakesOnlyKeysTypedOnToAWord()
+    {
+        var session = new TypingSession(Pack) { SwitchWhileTyping = false };
+        var time = 0.0;
+        Type("tkdydgoTeksms ", session, InputMode.Korean, ref time);
+        session.KeyPressed(TypingSession.Key.Backspace, InputMode.Korean, true, time += 0.1);
+        Type("ego ", session, InputMode.Korean, ref time);
+        session.KeyPressed(TypingSession.Key.Backspace, InputMode.Korean, true, time += 0.1);
+        var press = session.SwitchPressed(time + 0.5, true, () => null);
+        var choice = press.Conversion!.Choices.First(c => c.Screen == InputMode.Korean);
+        Assert.Equal(("ㄷ해", "ego"), (choice.Plan.ExpectedOnScreen, choice.Plan.Insert));
+        Assert.Empty(session.Finished(press.Conversion, choice).Learned);
+    }
+
+    [Fact]
+    public void AWordTypedOverASwitchIsJudged()
+    {
+        var session = new TypingSession(Pack) { SwitchWhileTyping = false };
+        var time = 0.0;
+        Assert.Equal("apple ", Type("apple ", session, InputMode.Korean, ref time).First().Choices.First().Plan.Insert);
+        for (var i = 0; i < 6; i++) session.KeyPressed(TypingSession.Key.Backspace, InputMode.English, true, time += 0.1);
+        Assert.Equal("해주세요 ", Type("gowntpdy ", session, InputMode.English, ref time).FirstOrDefault()?.Choices.First().Plan.Insert);
+    }
 }

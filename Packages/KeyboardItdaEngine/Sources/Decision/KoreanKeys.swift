@@ -34,6 +34,25 @@ extension Decider {
         return any
     }
 
+    /// Keys on a Korean screen that start no Korean word, but would start a common one with
+    /// a key the person missed put back: gon (해ㅜ) for gown… (해주세요). A slip, not
+    /// English; the word's end judges it whole. Never a missed first key: 해 for ㅐ would
+    /// make every English word that reads as a lone vowel (you, pro) a Korean slip.
+    public func missedKeyOfKorean(_ word: String) -> Bool {
+        let keys = Array(Self.koreanKeys(word))
+        guard keys.count >= 2, keys.allSatisfy({ $0.isASCII && $0.isLetter }),
+              !koreanStarts.anyWord(startingWith: String(keys))
+        else { return false }
+        for index in 1..<keys.count {
+            for key in "qwertyuiopasdfghjklzxcvbnmQWERTOP" {
+                var variant = keys
+                variant.insert(key, at: index)
+                if commonKoreanStarts.anyWord(startingWith: String(variant)) { return true }
+            }
+        }
+        return false
+    }
+
     /// US keyboard keys next to each key, for a slip onto a neighbour.
     static let neighbourKeys: [Character: String] = [
         "q": "wa", "w": "qes", "e": "wrds", "r": "etfd", "t": "rygf", "y": "tuhg", "u": "yijh", "i": "uokj", "o": "iplk",

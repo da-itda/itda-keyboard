@@ -488,10 +488,19 @@ final class AppModel: ObservableObject {
         // Keys typed meanwhile are held for these; a word switched while typed goes on.
         let holds = conversion.kind == .automatic || conversion.kind == .whileTyping
         let automatic = conversion.kind == .automatic
+        // Nothing before the word on its line since the caret last moved: the line holds the
+        // word's result after a conversion at its end, and nothing yet while it is typed.
+        let before = session.line.beforeCaret
+        let startsField = switch conversion.kind {
+        case .whileTyping: before.isEmpty
+        case .automatic: !before.dropLast().contains(where: \.isWhitespace)
+        case .manual, .undo: false
+        }
         // After the key that asked for it has reached the app.
         DispatchQueue.main.async { [self] in
             converter.convert(kind: kind, plans: conversion.choices.map { ($0.screen, $0.plan) }, triggeredAt: started,
                               knownScreen: conversion.knownScreen, composeKeys: conversion.composeKeys,
+                              startsField: startsField,
                               replaced: { [weak self] in
                                   guard holds, let self else { return }
                                   if automatic { self.session.dropWord() }

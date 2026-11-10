@@ -26,6 +26,16 @@ enum EventPoster {
         }
     }
 
+    /// Forward Delete once: takes away text selected after the caret, such as the rest of an
+    /// address a browser's address bar fills in as the person types (dri, then ve.google.com
+    /// selected), which the first Backspace would take instead of a letter (ㅇdri left).
+    /// Nothing selected at the end of the text, it does nothing.
+    static func forwardDelete() {
+        let source = CGEventSource(stateID: .privateState)
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ForwardDelete), keyDown: true))
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ForwardDelete), keyDown: false))
+    }
+
     /// Between keys sent to a terminal.
     private static let pace: useconds_t = 4_000
 

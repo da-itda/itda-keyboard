@@ -377,6 +377,32 @@ case "slip":
     // langpack slip <pack> words…  — the Korean word each is one slip from, if any.
     let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
     for word in arguments.dropFirst(3) { print("  \(word) → \(decider.koreanSlip(of: word) ?? "-")") }
+case "count":
+    // langpack count <pack> words…  — how common each is in each list, as the rules see it.
+    let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
+    for word in arguments.dropFirst(3) {
+        print("  \(word)  en \(decider.englishWords.count(word.lowercased()))  ko \(decider.koreanCount(word))")
+    }
+case "trace":
+    // langpack trace <pack> korean|english keys…  — the session's notes and conversions, key by key ("_" is a space).
+    let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
+    var session = TypingSession(decider: decider)
+    session.switchWhileTyping = true
+    var mode: InputMode = arguments[3] == "korean" ? .korean : .english
+    var now = 0.0
+    for character in arguments.dropFirst(4).joined(separator: "_") {
+        now += 0.12
+        let key: TypingSession.Key = character == "_" ? .boundary(" ") : .letter(character)
+        let effects = session.key(key, screen: mode, inTerminal: true, at: now)
+        if let note = effects.note { print("  단어 \(note.word) [\(note.reason)] → \(note.result)") }
+        if let conversion = effects.conversion, let choice = conversion.choices.first {
+            print("  변환 \(conversion.kind) \(choice.plan.expectedOnScreen) → \(choice.plan.insert)")
+            if conversion.kind == .automatic { session.dropWord() }
+            mode = choice.plan.target
+            _ = session.finished(conversion, carried: choice)
+        }
+    }
+    print("  줄: \(session.line.text)")
 case "try":
     // langpack try <pack> english|korean [--after-korean] words…  — verdicts for a typed
     // sentence, word by word; --after-korean starts it as if a Korean word came before.

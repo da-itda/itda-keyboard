@@ -141,6 +141,9 @@ public struct Decider: Sendable {
     /// How Korean words start, as the keys that type them (`dkssud` for 안녕): ㅇㄷ냐 is
     /// the start of no Korean word, so it was typed for English (design).
     public var koreanStarts: WordStarts
+    /// The same for Korean in common use (30 and up, `slipKorean`), for a key the person
+    /// missed: gon starts no Korean word, but gown (해주…) starts a common one.
+    public var commonKoreanStarts: WordStarts
 
     /// Words of chat the encyclopedia lists lack (넵, 웅, 헐): common Korean all the same.
     public var chatKorean: Set<String> = ["넵", "넹", "넵넵", "네넵", "네넹", "웅", "웅웅", "응응", "헐", "헉", "앗", "엇",
@@ -154,6 +157,8 @@ public struct Decider: Sendable {
         englishStarts = WordStarts(englishWords.sortedWords())
         commonEnglishStarts = WordStarts(englishWords.sortedWords(minimumCount: 200))
         koreanStarts = WordStarts(koreanWords.sortedWords().compactMap { TwoSetKorean.decompose($0)?.typedText }.sorted())
+        commonKoreanStarts = WordStarts(koreanWords.sortedWords(minimumCount: 30)
+            .compactMap { TwoSetKorean.decompose($0)?.typedText }.sorted())
     }
 
     /// How common `word` is in Korean, chat words included.
@@ -364,7 +369,12 @@ public struct Decider: Sendable {
            screen == .english || headCanBeEnglish(split.head, previousWasKorean: previousWasKorean) {
             splitHead = split.head.count
             let evidence = englishEvidence(split.head)
-            if evidence == .known, !koreanTypo() || isSurelyEnglish(split.head) { return verdict(true, .particle) }
+            // A slip reading is a mistake; a listed head with a particle (ssh에, not 노에 with a
+            // key doubled) none, so a head in use beats it. Not two keys: ㅊㅇ가 is no cd가.
+            if evidence == .known, !koreanTypo() || isSurelyEnglish(split.head)
+                || split.head.count >= 3 && englishWords.count(split.head.lowercased()) >= thresholds.commonEnglish / 2 {
+                return verdict(true, .particle)
+            }
             // A head that only looks English: a listed word with a Korean word after it
             // explains the keys better.
             if let mixedTail {
@@ -851,11 +861,12 @@ public struct Decider: Sendable {
             && englishWords.count(form) < thresholds.commonEnglish && koreanSlip(of: piece) != nil
     }
 
-    /// English for sure whatever the keys look like: taught, a program's name, common, or
-    /// an abbreviation in capitals.
+    /// English for sure whatever the keys look like: taught, a program's name, a command
+    /// of three keys or more (ssh에 is no 노에 typo), common, or an abbreviation in capitals.
     func isSurelyEnglish(_ head: String) -> Bool {
         let form = head.lowercased()
         return learned[form] == .english || fixedEnglish.contains(form)
+            || (form.count >= 3 && terminalCommands.contains(form))
             || englishWords.count(form) >= thresholds.commonEnglish
             || head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) })
     }

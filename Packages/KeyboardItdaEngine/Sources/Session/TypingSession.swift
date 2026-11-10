@@ -242,6 +242,8 @@ public struct TypingSession: Sendable {
                 switchedFrom = nil
                 switchedEarly = false
                 keptByPerson = false
+                setByPerson = nil
+                lastContinued = nil
                 surelyRun = 0
             }
             closingBefore = false
@@ -383,6 +385,9 @@ public struct TypingSession: Sendable {
         let left = leftAlone
         leftAlone = nil
         endedSure = nil
+        lastContinued = nil
+        let set = setByPerson
+        setByPerson = nil
         let shownWord = screen == .korean ? WordBuffer.koreanReading(word, breaks: breaks) : word
         guard automatic, var decider, let screen else {
             if screen != nil { line.type(shownWord + trailing) }
@@ -396,6 +401,24 @@ public struct TypingSession: Sendable {
             previousWasKorean = screen == .korean
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "고치는 중", margin: 0,
                                 converted: false, word: word, trailing: trailing, shown: shownWord,
+                                result: shownWord + trailing, line: line.text)
+            return effects
+        }
+        // Switched by the person while typed, nothing typed after: the word is what the switch
+        // made it (sns, not 눈 again at the space). Learned when it would have been changed.
+        if set == word {
+            let before = previousWasKorean
+            line.type(shownWord + trailing)
+            previousWasKorean = screen == .korean
+            decider.learned = learned
+            decider.learnedMixed = learnedMixed
+            if decider.verdict(word: word, trailing: trailing, screen: screen, previousWasKorean: before,
+                               inTerminal: inTerminal).plan != nil,
+               let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2 {
+                effects.learned.append(learn(piece.lowercased(), meant: screen))
+            }
+            effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "스위치로 정함",
+                                margin: 0, converted: false, word: word, trailing: trailing, shown: shownWord,
                                 result: shownWord + trailing, line: line.text)
             return effects
         }
@@ -437,7 +460,19 @@ public struct TypingSession: Sendable {
             }
             self.editing = nil
         }
-        if let editing = wasEditing, !gluedOn {
+        // Gone back over a conversion, then a different word typed whole in the mode it left
+        // (gowntpdy for 해주세요 after gonwtpdy): the mode was the session's, not the person's,
+        // so a word sure to be the other language is converted as any.
+        let typedOverSwitch = wasEditing.map { editing in
+            !startedOnLetters && wordIsWhole && editing.keys != word.lowercased()
+                && { () -> Bool in
+                    decider.learned = learned
+                    let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
+                                                  previousWasKorean: previousWasKorean, inTerminal: inTerminal)
+                    return verdict.plan != nil && [.commonWord, .knownWord, .learned].contains(verdict.reason)
+                }()
+        } ?? false
+        if let editing = wasEditing, !gluedOn, !typedOverSwitch {
             // Going back over a conversion: leave this word as typed. Typing the original
             // keys again says the conversion was wrong.
             line.type(Self.reading(word, screen) + trailing)
@@ -458,6 +493,7 @@ public struct TypingSession: Sendable {
         // takes it.
         if startedOnLetters, !gluedOn {
             let shown = Self.reading(word, screen)
+            lastContinued = word
             line.type(shown + trailing)
             previousWasKorean = screen == .korean
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "이어 친 단어", margin: 0,
@@ -487,11 +523,18 @@ public struct TypingSession: Sendable {
             let now = shown + trailing
             // Switched by the odds alone: the whole word takes it back when it is sure the
             // word was meant as typed (a word of that language, a command, a learned word),
-            // not when it is merely too short to tell (dl at a sentence's start is 이).
+            // or a Korean slip (aben is 모두 mistyped, 뮤두), not when it is merely too short
+            // to tell (dl at a sentence's start is 이) or broken (dlallw is no English).
             // Unclear, the keys' look decides (margin: Korean over English).
             let leansAsTyped = then.reason == .unclear && (started == .korean) == (then.margin > 0)
-            let sureAsTyped = then.plan == nil && (![.tooShort, .unclear].contains(then.reason) || leansAsTyped)
-            if meant != now, meant != before || (switchedEarly && sureAsTyped) {
+            let sureAsTyped = then.plan == nil && (Self.sureReasons.contains(then.reason) || leansAsTyped)
+            // Never a head put back as typed that is no sure word there (tkaqnrhf of 삼부골2로,
+            // switched to Korean from its first keys): the switch read it better.
+            let unsureHead = then.plan != nil && !Self.keptHeadIsSure(word: word, before: before, meant: meant,
+                                                                     screen: started, decider: decider,
+                                                                     previousWasKorean: previousWasKorean,
+                                                                     inTerminal: inTerminal)
+            if meant != now, !unsureHead, meant != before || (switchedEarly && sureAsTyped) {
                 let kept = zip(now, meant).prefix { $0 == $1 }.count
                 let insert = String(meant.dropFirst(kept))
                 plan = ReplacementPlan(deleteCount: now.count - kept, expectedOnScreen: String(now.dropFirst(kept)),
@@ -545,6 +588,26 @@ public struct TypingSession: Sendable {
         backspacesSinceAutomatic = 0
         effects.conversion = conversion
         return effects
+    }
+
+    /// Reasons that say a word left as typed is a word of its screen's language, not merely
+    /// left for want of a better reading.
+    static let sureReasons: Set<Decider.Reason> = [.learned, .commonWord, .knownWord, .command, .installed,
+                                                   .englishCapital, .chat, .shortKorean, .conversational, .koreanTypo]
+
+    /// Whether the start of `meant` that the space would put back as typed in `screen` (all
+    /// of it before the part the verdict changed) is a sure word there. True when nothing is
+    /// put back as typed, or the keys of that start cannot be told.
+    static func keptHeadIsSure(word: String, before: String, meant: String, screen: InputMode, decider: Decider,
+                               previousWasKorean: Bool?, inTerminal: Bool) -> Bool {
+        let kept = String(zip(before, meant).prefix { $0 == $1 }.map(\.0))
+        let letters = String(kept.prefix { $0.isLetter })
+        guard letters.count >= 2,
+              let length = (1...word.count).reversed().first(where: { reading(String(word.prefix($0)), screen) == letters })
+        else { return true }
+        let head = decider.verdict(word: String(word.prefix(length)), trailing: "", screen: screen,
+                                   previousWasKorean: previousWasKorean, inTerminal: inTerminal)
+        return head.plan == nil && sureReasons.contains(head.reason)
     }
 
     /// A word switched while typed, now ended, counts as converted automatically from the
@@ -640,6 +703,13 @@ public struct TypingSession: Sendable {
         } else if let text = screenText() {
             target = Self.wordEnding(text.before, after: text.after).map { ($0.keys, $0.trailing, $0.screen, false, []) }
         }
+        // Only the keys typed on to the word before, never that word: it was finished.
+        if let continued = lastContinued, let found = target, found.word.count > continued.count,
+           found.word.lowercased().hasSuffix(continued.lowercased()) {
+            target = (continued, found.trailing, found.screen, found.inLine, [])
+            whole = false
+        }
+        lastContinued = nil
         endCheck()
         buffer.reset()
         // No word to fix: the switch is for the other language from here on.
@@ -758,6 +828,7 @@ public struct TypingSession: Sendable {
             let continues = !target.inLine && Self.flipsWhole(word: target.word, plan: carried.plan, screen: carried.screen)
             if continues {
                 buffer.restart(with: target.word)
+                setByPerson = target.word
             } else if target.inLine {
                 line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
             } else {
@@ -905,6 +976,11 @@ public struct TypingSession: Sendable {
     private var endedSure: Int?
     /// The input source was switched in the middle of a word: the next keys go on with it.
     private var goesOnFromSwitch = false
+    /// The word being typed as the person's switch left it.
+    private var setByPerson: String?
+    /// The keys of the last word, typed on to letters on screen: the switch after it takes
+    /// them, not the earlier word they are glued to (ego of 사용했다는ㄷ해).
+    private var lastContinued: String?
     /// The last word, left as typed on an English screen for being short or unclear, and the
     /// key count when it ended: the next word may show it was Korean.
     private var leftAlone: (word: String, trailing: String, typedCount: Int)?
@@ -966,6 +1042,12 @@ public struct TypingSession: Sendable {
         decider.learned = learned
         decider.learnedMixed = learnedMixed
         let word = buffer.current
+        // A key missed in a Korean word after a Korean word (해ㅜ typed gon for 해주…): left
+        // for the space, which judges the whole word.
+        if screen == .korean, previousWasKorean == true, decider.missedKeyOfKorean(word) {
+            surelyRun = 0
+            return nil
+        }
         let sure = decider.surelyOtherLanguage(word: word, screen: screen, previousWasKorean: previousWasKorean,
                                                inTerminal: inTerminal)
         surelyRun = sure ? surelyRun + 1 : 0

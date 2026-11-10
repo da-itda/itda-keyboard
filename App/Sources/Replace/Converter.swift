@@ -72,8 +72,11 @@ final class Converter {
     ///   - composeKeys: keys to press once the source is Korean, after the text.
     ///   - knownScreen: the plans' mode is known (read off the screen or followed from the
     ///     keys), so where the screen cannot be checked, TIS is not asked.
+    ///   - startsField: nothing was typed before the word since the caret last moved: in a
+    ///     browser that does not say what is selected, it may be the address bar.
     func convert(kind: Kind, plans: [(InputMode, ReplacementPlan)], triggeredAt: TimeInterval,
-                 knownScreen: Bool = false, composeKeys: String = "", replaced: @escaping () -> Void,
+                 knownScreen: Bool = false, composeKeys: String = "", startsField: Bool = false,
+                 replaced: @escaping () -> Void,
                  done: @escaping (ConversionRecord, (InputMode, ReplacementPlan)?) -> Void) {
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         func finish(_ result: ConversionRecord.Result, chosen: (InputMode, ReplacementPlan)? = nil,
@@ -134,7 +137,13 @@ final class Converter {
         func carryOut(_ chosen: (InputMode, ReplacementPlan), check: ScreenText.Check) {
             let (screen, plan) = chosen
             let staysKorean = Self.koreanStaysKorean && kind == .automatic && screen == .korean && plan.target == .korean
+            // An address bar fills in the rest of an address, selected, as the person types: the
+            // first Backspace took that, and a letter of the word stayed (ㅇdri, e디도서 in a
+            // browser that tells nothing). Taken first where it may be there.
+            let selected = untrusted ? 0 : ScreenText.selectionLength()
+            let clearsSelection = selected.map { $0 > 0 } ?? (startsField && ScreenText.frontmostIsBrowser)
             let replace = { [self] (commitWaited: Double) in
+                if clearsSelection { EventPoster.forwardDelete() }
                 EventPoster.backspaces(plan.deleteCount, paced: untrusted)
                 EventPoster.text(plan.insert, paced: untrusted)
                 // The app is in English now, whichever mode the word was typed in, unless it

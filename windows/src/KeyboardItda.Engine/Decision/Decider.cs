@@ -106,6 +106,9 @@ public sealed partial class Decider
     public WordStarts CommonEnglishStarts { get; }
     /// <summary>How Korean words start, as the keys that type them (<c>dkssud</c> for 안녕).</summary>
     public WordStarts KoreanStarts { get; }
+    /// <summary>The same for Korean in common use (30 and up, <c>SlipKorean</c>), for a key the person missed:
+    /// gon starts no Korean word, but gown (해주…) starts a common one.</summary>
+    public WordStarts CommonKoreanStarts { get; }
 
     /// <summary>Words of chat the encyclopedia lists lack (넵, 웅, 헐): common Korean all the same.</summary>
     public HashSet<string> ChatKorean { get; set; } = new(["넵", "넹", "넵넵", "네넵", "네넹", "웅", "웅웅", "응응", "헐", "헉", "앗", "엇",
@@ -126,6 +129,13 @@ public sealed partial class Decider
             .ToList();
         koreanKeys.Sort(StringComparer.Ordinal);
         KoreanStarts = new WordStarts(koreanKeys);
+        var commonKoreanKeys = koreanWords.SortedWords(30)
+            .Select(w => TwoSetKorean.Decompose(w))
+            .Where(k => k is not null)
+            .Select(k => KeyStroke.TypedText(k!))
+            .ToList();
+        commonKoreanKeys.Sort(StringComparer.Ordinal);
+        CommonKoreanStarts = new WordStarts(commonKoreanKeys);
     }
 
     private Decider(Decider other)
@@ -137,6 +147,7 @@ public sealed partial class Decider
         EnglishStarts = other.EnglishStarts;
         CommonEnglishStarts = other.CommonEnglishStarts;
         KoreanStarts = other.KoreanStarts;
+        CommonKoreanStarts = other.CommonKoreanStarts;
         Learned = new Dictionary<string, InputMode>(other.Learned, StringComparer.Ordinal);
         LearnedMixed = new Dictionary<string, int>(other.LearnedMixed, StringComparer.Ordinal);
         FixedEnglish = new HashSet<string>(other.FixedEnglish, StringComparer.Ordinal);
@@ -339,7 +350,11 @@ public sealed partial class Decider
         {
             splitHead = split.Head.Length;
             var evidence = EnglishEvidence(split.Head);
-            if (evidence == Evidence.Known && (!KoreanTypo() || IsSurelyEnglish(split.Head))) return Decide(true, Reason.Particle);
+            // A slip reading is a mistake; a listed head with a particle (ssh에, not 노에 with a key doubled) none,
+            // so a head in use beats it. Not two keys: ㅊㅇ가 is no cd가.
+            if (evidence == Evidence.Known && (!KoreanTypo() || IsSurelyEnglish(split.Head)
+                    || (split.Head.Length >= 3 && EnglishWords.Count(split.Head.ToLowerInvariant()) >= Limits.CommonEnglish / 2)))
+                return Decide(true, Reason.Particle);
             // A head that only looks English: a listed word with a Korean word after it
             // explains the keys better.
             if (mixedTail is { } tail)
@@ -794,6 +809,7 @@ public sealed partial class Decider
     {
         var form = head.ToLowerInvariant();
         return (Learned.TryGetValue(form, out var meant) && meant == InputMode.English) || FixedEnglish.Contains(form)
+               || (form.Length >= 3 && TerminalCommands.Contains(form))
                || EnglishWords.Count(form) >= Limits.CommonEnglish || head.Any(IsEnglishCapital);
     }
 

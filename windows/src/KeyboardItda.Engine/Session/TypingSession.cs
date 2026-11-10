@@ -230,6 +230,8 @@ public sealed class TypingSession
                     switchedFrom = null;
                     switchedEarly = false;
                     keptByPerson = false;
+                    setByPerson = null;
+                    lastContinued = null;
                     surelyRun = 0;
                 }
                 closingBefore = false;
@@ -372,6 +374,9 @@ public sealed class TypingSession
         var left = leftAlone;
         leftAlone = null;
         endedSure = null;
+        lastContinued = null;
+        var set = setByPerson;
+        setByPerson = null;
         var shownWord = screenOrNull == InputMode.Korean ? WordBuffer.KoreanReadingOf(word, breaks) : word;
         if (!Automatic || Current() is not { } decider || screenOrNull is not { } screen)
         {
@@ -386,6 +391,22 @@ public sealed class TypingSession
             Line.Type(shownWord + trailing);
             PreviousWasKorean = screen == InputMode.Korean;
             effects.Note = new Note(screen, word.Length, null, "고치는 중", 0, false)
+            {
+                Word = word, Trailing = trailing, Shown = shownWord, Result = shownWord + trailing, Line = Line.Text,
+            };
+            return effects;
+        }
+        // Switched by the person while typed, nothing typed after: the word is what the switch made it (sns,
+        // not 눈 again at the space). Learned when it would have been changed.
+        if (set == word)
+        {
+            var prior = PreviousWasKorean;
+            Line.Type(shownWord + trailing);
+            PreviousWasKorean = screen == InputMode.Korean;
+            if (decider.Judge(word, trailing, screen, prior, inTerminal).Plan is not null
+                && ManualConversion.ConvertiblePiece(word, trailing) is var (setPiece, _) && setPiece.Length >= 2)
+                effects.Learned.Add(Learn(setPiece.ToLowerInvariant(), screen));
+            effects.Note = new Note(screen, word.Length, null, "스위치로 정함", 0, false)
             {
                 Word = word, Trailing = trailing, Shown = shownWord, Result = shownWord + trailing, Line = Line.Text,
             };
@@ -432,7 +453,13 @@ public sealed class TypingSession
         // Only the space after a conversion taken back: a word glued on to it (cps가, then cpsfmf
         // for cps를), not the conversion gone back over; it is judged as any word.
         var gluedOn = lastAutomatic is { Trailing: " " } && backspacesSinceAutomatic == 1;
-        if (wasEditing is { } edit && !gluedOn)
+        // Gone back over a conversion, then a different word typed whole in the mode it left (gowntpdy for
+        // 해주세요 after gonwtpdy): the mode was the session's, not the person's, so a word sure to be the other
+        // language is converted as any.
+        var typedOverSwitch = wasEditing is { } over && !startedOnLetters && wordIsWhole && over.Keys != word.ToLowerInvariant()
+            && decider.Judge(word, trailing, screen, PreviousWasKorean, inTerminal) is { Plan: not null } overVerdict
+            && overVerdict.Reason is Engine.Decider.Reason.CommonWord or Engine.Decider.Reason.KnownWord or Engine.Decider.Reason.Learned;
+        if (wasEditing is { } edit && !gluedOn && !typedOverSwitch)
         {
             // Going back over a conversion: leave this word as typed. Typing the original keys
             // again says the conversion was wrong.
@@ -454,6 +481,7 @@ public sealed class TypingSession
         if (startedOnLetters && !gluedOn)
         {
             var asTyped = Reading(word, screen);
+            lastContinued = word;
             Line.Type(asTyped + trailing);
             PreviousWasKorean = screen == InputMode.Korean;
             effects.Note = new Note(screen, word.Length, null, "이어 친 단어", 0, false)
@@ -477,12 +505,16 @@ public sealed class TypingSession
             var meant = then.Plan is { } thenPlan ? Text.DropLast(before, thenPlan.DeleteCount) + thenPlan.Insert : before;
             var nowText = shown + trailing;
             // Switched by the odds alone: the whole word takes it back when it is sure the word
-            // was meant as typed, not when it is merely too short to tell (dl at a sentence's
-            // start is 이). Unclear, the keys' look decides (margin: Korean over English).
+            // was meant as typed (a word of that language, a command, a learned word) or a Korean
+            // slip (aben is 모두 mistyped, 뮤두), not when it is merely too short to tell (dl at a
+            // sentence's start is 이) or broken (dlallw is no English). Unclear, the keys' look
+            // decides (margin: Korean over English).
             var leansAsTyped = then.Reason == Engine.Decider.Reason.Unclear && (started == InputMode.Korean) == (then.Margin > 0);
-            var sureAsTyped = then.Plan is null
-                && (then.Reason is not (Engine.Decider.Reason.TooShort or Engine.Decider.Reason.Unclear) || leansAsTyped);
-            if (meant != nowText && (meant != before || (switchedEarly && sureAsTyped)))
+            var sureAsTyped = then.Plan is null && (SureReasons.Contains(then.Reason) || leansAsTyped);
+            // Never a head put back as typed that is no sure word there (tkaqnrhf of 삼부골2로, switched to Korean
+            // from its first keys): the switch read it better.
+            var unsureHead = then.Plan is not null && !KeptHeadIsSure(word, before, meant, started, decider, PreviousWasKorean, inTerminal);
+            if (meant != nowText && !unsureHead && (meant != before || (switchedEarly && sureAsTyped)))
             {
                 var kept = CommonPrefix(nowText, meant);
                 var insert = meant[kept..];
@@ -622,6 +654,14 @@ public sealed class TypingSession
         {
             target = (onScreen.Keys, onScreen.Trailing, onScreen.Screen, false, []);
         }
+        // Only the keys typed on to the word before, never that word: it was finished.
+        if (lastContinued is { } continued && target is { } ending && ending.Word.Length > continued.Length
+            && ending.Word.ToLowerInvariant().EndsWith(continued.ToLowerInvariant(), StringComparison.Ordinal))
+        {
+            target = (continued, ending.Trailing, ending.Screen, ending.InLine, []);
+            whole = false;
+        }
+        lastContinued = null;
         EndCheck();
         Buffer.Reset();
         // No word to fix: the switch is for the other language from here on.
@@ -748,7 +788,11 @@ public sealed class TypingSession
                 var step = target.Step ?? (rounds is not null && rounds.TryGetValue(carried.Screen, out var forms) ? new SwitchStep(forms, 1) : null);
                 // The word being typed, flipped whole: the keys after it go on with it.
                 var continues = !target.InLine && FlipsWhole(target.Word, carried.Plan, carried.Screen);
-                if (continues) Buffer.Restart(target.Word);
+                if (continues)
+                {
+                    Buffer.Restart(target.Word);
+                    setByPerson = target.Word;
+                }
                 else if (target.InLine) Line.ReplaceBeforeCaret(carried.Plan.DeleteCount, carried.Plan.Insert);
                 else Line.Type(carried.Plan.Insert);
                 // Typed into the line now, unless it went on as the word being typed.
@@ -892,10 +936,39 @@ public sealed class TypingSession
     private bool wordIsWhole = true;
     /// <summary>The word being typed started straight after letters on screen.</summary>
     private bool startedOnLetters;
+    /// <summary>The word being typed as the person's switch left it.</summary>
+    private string? setByPerson;
+    /// <summary>The keys of the last word, typed on to letters on screen: the switch after it takes them, not the
+    /// earlier word they are glued to (ego of 사용했다는ㄷ해).</summary>
+    private string? lastContinued;
     /// <summary>The last word ended was left as typed for sure (a common word of its screen, its other reading
     /// no word), at this key count: the switch straight after it, with nothing typed, is for the next word's
     /// language, not for it (이것을 then ⌘ for px).</summary>
     private int? endedSure;
+
+    /// <summary>Reasons that say a word left as typed is a word of its screen's language, not merely left for
+    /// want of a better reading.</summary>
+    internal static readonly HashSet<Decider.Reason> SureReasons =
+    [
+        Decider.Reason.Learned, Decider.Reason.CommonWord, Decider.Reason.KnownWord, Decider.Reason.Command,
+        Decider.Reason.Installed, Decider.Reason.EnglishCapital, Decider.Reason.Chat, Decider.Reason.ShortKorean,
+        Decider.Reason.Conversational, Decider.Reason.KoreanTypo,
+    ];
+
+    /// <summary>Whether the start of <paramref name="meant"/> that the space would put back as typed in
+    /// <paramref name="screen"/> (all of it before the part the verdict changed) is a sure word there. True when
+    /// nothing is put back as typed, or the keys of that start cannot be told.</summary>
+    internal static bool KeptHeadIsSure(string word, string before, string meant, InputMode screen, Decider decider,
+                                        bool? previousWasKorean, bool inTerminal)
+    {
+        var kept = before[..CommonPrefix(before, meant)];
+        var letters = new string(kept.TakeWhile(char.IsLetter).ToArray());
+        if (letters.Length < 2) return true;
+        var length = Enumerable.Range(1, word.Length).Reverse().FirstOrDefault(n => Reading(word[..n], screen) == letters);
+        if (length == 0) return true;
+        var head = decider.Judge(word[..length], "", screen, previousWasKorean, inTerminal);
+        return head.Plan is null && SureReasons.Contains(head.Reason);
+    }
 
     /// <summary>A word left as typed for sure: common in its screen's language, or taught so, and its other
     /// reading no common word of the other (이것을, 폰트는: not dlrjtdmf; so is 내 as well, which the switch may
@@ -976,6 +1049,13 @@ public sealed class TypingSession
             return null;
         }
         var word = Buffer.Current;
+        // A key missed in a Korean word after a Korean word (해ㅜ typed gon for 해주…): left for the space, which
+        // judges the whole word.
+        if (screen == InputMode.Korean && PreviousWasKorean == true && decider.MissedKeyOfKorean(word))
+        {
+            surelyRun = 0;
+            return null;
+        }
         var sure = decider.SurelyOtherLanguage(word, screen, PreviousWasKorean, inTerminal);
         surelyRun = sure ? surelyRun + 1 : 0;
         // From the first keys, by the odds of the two languages; the space then has the last

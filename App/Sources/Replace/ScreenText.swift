@@ -34,8 +34,25 @@ enum ScreenText {
     private static let browsers: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
         "company.thebrowser.Browser", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.Browser",
-        "com.naver.Whale", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"
+        "com.naver.Whale", "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "at.studio.AsideBrowser",
+        "com.citrolabs.ego.lite"
     ]
+
+    static var frontmostIsBrowser: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(browsers.contains) ?? false
+    }
+
+    /// How much is selected after the caret: an address bar's suggested rest of the address.
+    /// Nil when the field does not say.
+    static func selectionLength() -> Int? {
+        guard let focused = focusedElement(),
+              let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(rangeRef) == AXValueGetTypeID()
+        else { return nil }
+        var selection = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &selection) else { return nil }
+        return selection.length
+    }
 
     /// What kind of field has the keyboard: a browser's address bar is a one-line field of
     /// the browser's own, outside any page (a page's fields sit in an AXWebArea).

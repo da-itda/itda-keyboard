@@ -27,6 +27,21 @@ public sealed partial class Decider
         return any;
     }
 
+    /// <summary>Keys on a Korean screen that start no Korean word, but would start a common one with a key the
+    /// person missed put back: gon (해ㅜ) for gown… (해주세요). A slip, not English; the word's end judges it
+    /// whole. Never a missed first key: 해 for ㅐ would make every English word that reads as a lone vowel (you,
+    /// pro) a Korean slip.</summary>
+    public bool MissedKeyOfKorean(string word)
+    {
+        var keys = KoreanListKeys(word);
+        if (keys.Length < 2 || !keys.All(c => c < 128 && char.IsLetter(c)) || KoreanStarts.AnyWordStartingWith(keys))
+            return false;
+        for (var index = 1; index < keys.Length; index++)
+            foreach (var key in "qwertyuiopasdfghjklzxcvbnmQWERTOP")
+                if (CommonKoreanStarts.AnyWordStartingWith(keys.Insert(index, key.ToString()))) return true;
+        return false;
+    }
+
     /// <summary>US keyboard keys next to each key, for a slip onto a neighbour.</summary>
     internal static readonly Dictionary<char, string> NeighbourKeys = new()
     {
