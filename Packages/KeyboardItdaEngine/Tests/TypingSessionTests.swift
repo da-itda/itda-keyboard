@@ -279,6 +279,61 @@ struct TypingSessionTests {
         #expect(switched.effects.learned.isEmpty)
     }
 
+    /// Real use (2026-11-11): an id with a digit typed in Korean mode, ㅇㅁ3ㅗㅕㅜㅜㅛ, and the
+    /// switch: only ㅗㅕㅜㅜㅛ changed. The digit stays and the letters on both sides flip.
+    @Test func theSwitchFlipsLettersOnBothSidesOfADigit() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("xz3hello", &session, mode: .korean, at: &time)
+        let switched = pressSwitch(&session, shown: .korean, at: time + 0.3)
+        let plan = try #require(switched.conversion?.choices.first { $0.screen == .korean }?.plan)
+        #expect(plan.expectedOnScreen == "ㅌㅋ3ㅗ디ㅣㅐ" && plan.insert == "xz3hello", "\(plan)")
+        // Ending in a digit: mp3 typed in Korean mode is ㅡㅔ3.
+        var other = try self.session()
+        time = 0
+        _ = type("mp3", &other, mode: .korean, at: &time)
+        let mp3 = pressSwitch(&other, shown: .korean, at: time + 0.3)
+        #expect(mp3.conversion?.choices.first { $0.screen == .korean }?.plan.insert == "mp3")
+    }
+
+    /// A Korean word before a mark stays: 했다.ㅗ디ㅣㅐ is 했다.hello, and 17qnxj is 17부터.
+    @Test func theSwitchKeepsAWordBeforeAMark() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("goTek.hello", &session, mode: .korean, at: &time)
+        let switched = pressSwitch(&session, shown: .korean, at: time + 0.3)
+        let plan = try #require(switched.conversion?.choices.first { $0.screen == .korean }?.plan)
+        #expect(plan.expectedOnScreen == "ㅗ디ㅣㅐ" && plan.insert == "hello", "\(plan)")
+        var other = try self.session()
+        time = 0
+        _ = type("17qnxj", &other, mode: .english, at: &time)
+        let digits = pressSwitch(&other, shown: .english, at: time + 0.3)
+        let insert = digits.conversion?.choices.first { $0.screen == .english }?.plan.insert
+        #expect(insert == "부터", "\(String(describing: insert))")
+    }
+
+    /// Real use (2026-11-11, and 계속, herdr, 예로들어 before it): a word typed after 예로들어,
+    /// erased with ⌫, and the switch: it changed 예로들어, finished long before, to
+    /// dPfhemfdj. Erasing the word being typed makes the switch the language for typing it
+    /// again.
+    @Test func theSwitchAfterErasingAWordChangesNoEarlierWord() throws {
+        var session = try session()
+        var time = 0.0
+        _ = type("dPfhemfdj ", &session, mode: .korean, at: &time)
+        _ = type("dah", &session, mode: .korean, at: &time)
+        keys(Array(repeating: .backspace, count: 3), &session, mode: .korean, at: &time)
+        let effects = session.switchPressed(at: time + 0.5, inTerminal: true) { nil }
+        #expect(effects.conversion == nil)
+        #expect(effects.toggleSource)
+        // ⌫ over only the space after a word still fixes that word (눈 then ⌫, the switch: sns).
+        var other = try self.session()
+        time = 0
+        _ = type("sns ", &other, mode: .korean, at: &time)
+        keys([.backspace], &other, mode: .korean, at: &time)
+        let fixed = other.switchPressed(at: time + 0.5, inTerminal: true) { nil }
+        #expect(fixed.conversion?.choices.first?.plan.insert == "sns")
+    }
+
     /// A word the session switched, gone back over and typed again as another word in the
     /// mode the switch left: judged as any word (해주세요 typed gowntpdy in English mode).
     @Test func aWordTypedOverASwitchIsJudged() throws {

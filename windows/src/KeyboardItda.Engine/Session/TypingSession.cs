@@ -212,6 +212,7 @@ public sealed class TypingSession
         TypedCount += 1;
         var effects = new Effects();
         if (key.Kind != KeyKind.Letter) surelyRun = 0;
+        if (key.Kind != KeyKind.Backspace) erasedWord = false;
         switch (key.Kind)
         {
             case KeyKind.Letter:
@@ -337,6 +338,7 @@ public sealed class TypingSession
         if (screen is { } mode) Buffer.Backspace(mode == InputMode.Korean);
         else Buffer.Reset();
         if (before.Length == 0) Line.Backspace();
+        else if (Buffer.Current.Length == 0) erasedWord = true;
         // Going back over an automatic conversion, with nothing else typed since.
         if (lastAutomatic is not { } last || TypedCount - last.TypedCount != backspacesSinceAutomatic + 1
             || ManualConversion.ConvertiblePiece(last.Word, last.Trailing) is not var (piece, _))
@@ -633,6 +635,16 @@ public sealed class TypingSession
             effects.Conversion = conversion;
             return effects;
         }
+        // The word being typed was erased: the switch is for typing it again in the other language. The word now
+        // before the caret was finished long before.
+        if (erasedWord && Buffer.Current.Length == 0)
+        {
+            erasedWord = false;
+            EndCheck();
+            Buffer.Reset();
+            effects.ToggleSource = true;
+            return effects;
+        }
         // The word being typed or just ended; else the one a moved caret rests after; else the
         // one before the caret on screen.
         (string Word, string Trailing, InputMode? Screen, bool InLine, List<int> Breaks)? target = null;
@@ -675,7 +687,7 @@ public sealed class TypingSession
         foreach (var mode in new[] { InputMode.English, InputMode.Korean })
         {
             if (t.Screen is { } only && only != mode) continue;
-            if (ManualPlan(t.Word, t.Trailing, mode, t.Breaks) is not { } plan) continue;
+            if (SwitchPlan(t.Word, t.Trailing, mode, t.Breaks, Current()) is not { } plan) continue;
             if (SwitchRound(t.Word, t.Trailing, mode, plan) is { } forms)
             {
                 rounds[mode] = forms;
@@ -746,6 +758,68 @@ public sealed class TypingSession
         var extra = shown.Length - TwoSetKorean.Compose(keys).Length;
         if (extra == 0) return plan;
         return plan with { DeleteCount = plan.DeleteCount + extra, ExpectedOnScreen = shown + moved };
+    }
+
+    /// <summary>The switch's plan for a word with digits or marks in it: the letters on both sides flip and the
+    /// digits and marks stay (ㅇㅁ3ㅗㅕㅜㅜㅛ is da3hunny, ㅡㅔ3 is mp3, not ㅇㅁ3hunny), back to a part that reads
+    /// right as it is (했다.ㅗ디ㅣㅐ keeps 했다, llama.체ㅔ keeps llama).</summary>
+    internal static ReplacementPlan? SwitchPlan(string word, string trailing, InputMode screen, List<int> breaks, Decider? decider)
+    {
+        static bool IsLetter(char c) => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z';
+        string Shown(int start, int end)
+        {
+            var keys = word[start..end];
+            return screen == InputMode.English
+                ? keys : WordBuffer.KoreanReadingOf(keys, breaks.Where(b => b > start && b < end).Select(b => b - start).ToList());
+        }
+        // Digits and marks after the last letters stay where they are, after the word.
+        var end = word.Length;
+        while (end > 0 && !IsLetter(word[end - 1])) end--;
+        var start = end;
+        while (start > 0 && IsLetter(word[start - 1])) start--;
+        if (start == end) return null;
+        var after = word[end..] + trailing;
+        if (ManualPlan(word[start..end], after, screen, breaks.Where(b => b > start && b < end).Select(b => b - start).ToList())
+            is not { } last)
+            return null;
+        // Only when the last letters flip whole: cps가 typed on English keeps what is before it.
+        if (start == 0 || last.ExpectedOnScreen != Shown(start, end) + after) return last;
+        string shownBefore = "", insertBefore = "";
+        var cut = start;
+        while (cut > 0)
+        {
+            var marks = cut;
+            while (marks > 0 && !IsLetter(word[marks - 1])) marks--;
+            var letters = marks;
+            while (letters > 0 && IsLetter(word[letters - 1])) letters--;
+            if (letters == marks) break;
+            var keys = word[letters..marks];
+            var reading = Shown(letters, marks);
+            if (!FlipsBesides(keys, reading, screen, decider) || KeyStroke.Keys(keys) is not { } strokes) break;
+            var between = word[marks..cut];
+            shownBefore = reading + between + shownBefore;
+            insertBefore = (screen == InputMode.English ? TwoSetKorean.Compose(strokes) : keys) + between + insertBefore;
+            cut = letters;
+        }
+        if (insertBefore.Length == 0) return last;
+        return new ReplacementPlan(shownBefore.Length + last.DeleteCount, shownBefore + last.ExpectedOnScreen,
+                                   insertBefore + last.Insert, last.Target);
+    }
+
+    /// <summary>Whether letters before a digit or mark flip with the word after it: they show no word of their
+    /// screen as typed (ㅇㅁ, 첸), and on English keys they read as Korean.</summary>
+    internal static bool FlipsBesides(string keys, string reading, InputMode screen, Decider? decider)
+    {
+        if (screen == InputMode.Korean)
+        {
+            if (reading.Any(Text.IsLoneJamo)) return true;
+            return decider is not null && decider.KoreanCount(reading) < decider.Limits.CommonKorean;
+        }
+        if (decider is null || KeyStroke.Keys(keys) is not { } strokes) return false;
+        var korean = TwoSetKorean.Compose(strokes);
+        return !korean.Any(Text.IsLoneJamo)
+            && decider.EnglishWords.Count(keys.ToLowerInvariant()) < decider.Limits.KnownEnglish
+            && decider.KoreanCount(korean) >= decider.Limits.CommonKorean;
     }
 
     /// <summary>The app carried out <paramref name="conversion"/> (<paramref name="carried"/> is the choice made) or gave it up (null).</summary>
@@ -945,6 +1019,10 @@ public sealed class TypingSession
     /// no word), at this key count: the switch straight after it, with nothing typed, is for the next word's
     /// language, not for it (이것을 then ⌘ for px).</summary>
     private int? endedSure;
+    /// <summary>The word being typed was taken back by ⌫ to nothing, and only ⌫ came after: a switch now is for
+    /// the word about to be typed again, not for one before it on screen (예로들어 then id typed and erased: ⌘ is
+    /// the language of the id, not 예로들어 → dPfhemfdj).</summary>
+    private bool erasedWord;
 
     /// <summary>Reasons that say a word left as typed is a word of its screen's language, not merely left for
     /// want of a better reading.</summary>

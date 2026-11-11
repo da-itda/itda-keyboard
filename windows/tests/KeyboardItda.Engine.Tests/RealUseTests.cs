@@ -157,6 +157,47 @@ public class RealUseTests
         Assert.Empty(session.Finished(press.Conversion, choice).Learned);
     }
 
+    /// <summary>Real use (2026-11-11): an id with a digit typed in Korean mode; the switch changed only the
+    /// letters after the digit. The digit stays and the letters on both sides flip.</summary>
+    [Fact]
+    public void TheSwitchFlipsLettersOnBothSidesOfADigit()
+    {
+        string KoreanChoice(string keys)
+        {
+            var session = new TypingSession(Pack) { SwitchWhileTyping = false };
+            var time = 0.0;
+            Type(keys, session, InputMode.Korean, ref time);
+            var press = session.SwitchPressed(time + 0.3, true, () => null);
+            var plan = press.Conversion!.Choices.First(c => c.Screen == InputMode.Korean).Plan;
+            return plan.ExpectedOnScreen + "→" + plan.Insert;
+        }
+        Assert.Equal("ㅌㅋ3ㅗ디ㅣㅐ→xz3hello", KoreanChoice("xz3hello"));
+        Assert.Equal("ㅡㅔ3→mp3", KoreanChoice("mp3"));
+        // A Korean word before a mark stays.
+        Assert.Equal("ㅗ디ㅣㅐ→hello", KoreanChoice("goTek.hello"));
+    }
+
+    /// <summary>Real use (2026-11-11): a word typed after 예로들어, erased with ⌫, and the switch changed
+    /// 예로들어, finished long before. Erasing the word being typed makes the switch the language for typing it
+    /// again; ⌫ over only the space after a word still fixes that word.</summary>
+    [Fact]
+    public void TheSwitchAfterErasingAWordChangesNoEarlierWord()
+    {
+        var session = new TypingSession(Pack) { SwitchWhileTyping = false };
+        var time = 0.0;
+        Type("dPfhemfdj ", session, InputMode.Korean, ref time);
+        Type("dah", session, InputMode.Korean, ref time);
+        for (var i = 0; i < 3; i++) session.KeyPressed(TypingSession.Key.Backspace, InputMode.Korean, true, time += 0.1);
+        var press = session.SwitchPressed(time + 0.5, true, () => null);
+        Assert.Null(press.Conversion);
+        Assert.True(press.ToggleSource);
+        var other = new TypingSession(Pack) { SwitchWhileTyping = false };
+        time = 0;
+        Type("sns ", other, InputMode.Korean, ref time);
+        other.KeyPressed(TypingSession.Key.Backspace, InputMode.Korean, true, time += 0.1);
+        Assert.Equal("sns", other.SwitchPressed(time + 0.5, true, () => null).Conversion?.Choices.First().Plan.Insert);
+    }
+
     [Fact]
     public void AWordTypedOverASwitchIsJudged()
     {

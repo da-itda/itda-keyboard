@@ -226,6 +226,7 @@ public struct TypingSession: Sendable {
         typedCount += 1
         var effects = Effects()
         if case .letter = key {} else { surelyRun = 0 }
+        if key != .backspace { erasedWord = false }
         switch key {
         case .letter(let character):
             endCheck()
@@ -350,7 +351,7 @@ public struct TypingSession: Sendable {
         } else {
             buffer.reset()
         }
-        if before.isEmpty { line.backspace() }
+        if before.isEmpty { line.backspace() } else if buffer.current.isEmpty { erasedWord = true }
         // Going back over an automatic conversion, with nothing else typed since.
         guard let last = lastAutomatic,
               typedCount - last.typedCount == backspacesSinceAutomatic + 1,
@@ -689,6 +690,15 @@ public struct TypingSession: Sendable {
             effects.conversion = conversion
             return effects
         }
+        // The word being typed was erased: the switch is for typing it again in the other
+        // language. The word now before the caret was finished long before.
+        if erasedWord, buffer.current.isEmpty {
+            erasedWord = false
+            endCheck()
+            buffer.reset()
+            effects.toggleSource = true
+            return effects
+        }
         // The word being typed or just ended; else the one a moved caret rests after; else
         // the one before the caret on screen.
         var target: (word: String, trailing: String, screen: InputMode?, inLine: Bool, breaks: [Int])?
@@ -720,7 +730,8 @@ public struct TypingSession: Sendable {
         var rounds: [InputMode: [SwitchForm]] = [:]
         let choices = [InputMode.english, .korean].compactMap { mode -> Choice? in
             if let only = target.screen, only != mode { return nil }
-            guard let flip = Self.manualPlan(word: target.word, trailing: target.trailing, screen: mode, breaks: target.breaks)
+            guard let flip = Self.switchPlan(word: target.word, trailing: target.trailing, screen: mode,
+                                             breaks: target.breaks, decider: decider)
             else { return nil }
             guard let forms = switchRound(word: target.word, trailing: target.trailing, screen: mode, flip: flip)
             else { return Choice(screen: mode, plan: flip) }
@@ -791,6 +802,71 @@ public struct TypingSession: Sendable {
         guard extra != 0 else { return plan }
         return ReplacementPlan(deleteCount: plan.deleteCount + extra, expectedOnScreen: shown + moved,
                                insert: plan.insert, target: plan.target)
+    }
+
+    /// The switch's plan for a word with digits or marks in it: the letters on both sides
+    /// flip and the digits and marks stay (ㅇㅁ3ㅗㅕㅜㅜㅛ is da3hunny, ㅡㅔ3 is mp3, not
+    /// ㅇㅁ3hunny), back to a part that reads right as it is (했다.ㅗ디ㅣㅐ keeps 했다,
+    /// llama.체ㅔ keeps llama).
+    static func switchPlan(word: String, trailing: String, screen: InputMode, breaks: [Int],
+                           decider: Decider?) -> ReplacementPlan? {
+        let characters = Array(word)
+        func isLetter(_ character: Character) -> Bool { character.isASCII && character.isLetter }
+        func shown(_ start: Int, _ end: Int) -> String {
+            let keys = String(characters[start..<end])
+            return screen == .english
+                ? keys : WordBuffer.koreanReading(keys, breaks: breaks.filter { $0 > start && $0 < end }.map { $0 - start })
+        }
+        // Digits and marks after the last letters stay where they are, after the word.
+        var end = characters.count
+        while end > 0, !isLetter(characters[end - 1]) { end -= 1 }
+        var start = end
+        while start > 0, isLetter(characters[start - 1]) { start -= 1 }
+        guard start < end else { return nil }
+        let after = String(characters[end...]) + trailing
+        guard let last = manualPlan(word: String(characters[start..<end]), trailing: after, screen: screen,
+                                    breaks: breaks.filter { $0 > start && $0 < end }.map { $0 - start })
+        else { return nil }
+        // Only when the last letters flip whole: cps가 typed on English keeps what is before it.
+        guard start > 0, last.expectedOnScreen == shown(start, end) + after else { return last }
+        var shownBefore = "", insertBefore = ""
+        var cut = start
+        while cut > 0 {
+            var marks = cut
+            while marks > 0, !isLetter(characters[marks - 1]) { marks -= 1 }
+            var letters = marks
+            while letters > 0, isLetter(characters[letters - 1]) { letters -= 1 }
+            guard letters < marks else { break }
+            let keys = String(characters[letters..<marks]), reading = shown(letters, marks)
+            guard Self.flipsBesides(keys, reading: reading, screen: screen, decider: decider),
+                  let strokes = KeyStroke.keys(typed: Substring(keys))
+            else { break }
+            let between = String(characters[marks..<cut])
+            shownBefore = reading + between + shownBefore
+            insertBefore = (screen == .english ? TwoSetKorean.compose(strokes) : keys) + between + insertBefore
+            cut = letters
+        }
+        guard !insertBefore.isEmpty else { return last }
+        return ReplacementPlan(deleteCount: shownBefore.count + last.deleteCount,
+                               expectedOnScreen: shownBefore + last.expectedOnScreen,
+                               insert: insertBefore + last.insert, target: last.target)
+    }
+
+    /// Whether letters before a digit or mark flip with the word after it: they show no
+    /// word of their screen as typed (ㅇㅁ, 첸), and on English keys they read as Korean.
+    static func flipsBesides(_ keys: String, reading: String, screen: InputMode, decider: Decider?) -> Bool {
+        switch screen {
+        case .korean:
+            if reading.contains(where: ManualConversion.isLoneJamo) { return true }
+            guard let decider else { return false }
+            return decider.koreanCount(reading) < decider.thresholds.commonKorean
+        case .english:
+            guard let decider, let strokes = KeyStroke.keys(typed: Substring(keys)) else { return false }
+            let korean = TwoSetKorean.compose(strokes)
+            return !korean.contains(where: ManualConversion.isLoneJamo)
+                && decider.englishWords.count(keys.lowercased()) < decider.thresholds.knownEnglish
+                && decider.koreanCount(korean) >= decider.thresholds.commonKorean
+        }
     }
 
     /// The app carried out `conversion` (`carried` is the choice made) or gave it up (nil).
@@ -974,6 +1050,10 @@ public struct TypingSession: Sendable {
     /// other reading no word), at this key count: the switch straight after it, with nothing
     /// typed, is for the next word's language, not for it (이것을 then ⌘ for px).
     private var endedSure: Int?
+    /// The word being typed was taken back by ⌫ to nothing, and only ⌫ came after: a
+    /// switch now is for the word about to be typed again, not for one before it on screen
+    /// (예로들어 then id typed and erased: ⌘ is the language of the id, not 예로들어 → dPfhemfdj).
+    private var erasedWord = false
     /// The input source was switched in the middle of a word: the next keys go on with it.
     private var goesOnFromSwitch = false
     /// The word being typed as the person's switch left it.
