@@ -106,7 +106,7 @@ enum DevTypingLog {
         var entry = fields
         entry["t"] = ISO8601DateFormatter().string(from: Date())
         entry["event"] = event
-        entry["app"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+        entry["app"] = ScreenText.keyAppID ?? "?"
         queue.async {
             guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return }
             do {

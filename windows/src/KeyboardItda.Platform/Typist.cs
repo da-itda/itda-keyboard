@@ -89,10 +89,38 @@ public sealed class Typist : IDisposable
 
     public int LearnedCount { get { lock (gate) return session.Learned.Count + session.LearnedMixed.Count; } }
 
+    /// <summary>How often each word was fixed by hand without being learned yet (db shows as 유, a word common
+    /// the other way, learned on its second fix days later and after a restart): saved as switched and undone.</summary>
+    public event Action<FixCounts>? FixCountsChanged;
+    public sealed record FixCounts(Dictionary<string, int> Switched, Dictionary<string, int> Undone);
+    private string lastCounts = "";
+
+    /// <summary>The counts as saved.</summary>
+    public void RestoreFixCounts(FixCounts? counts)
+    {
+        if (counts is null) return;
+        lock (gate)
+        {
+            foreach (var (keys, n) in counts.Switched ?? []) session.SwitchedOnce[keys] = n;
+            foreach (var (keys, n) in counts.Undone ?? []) session.UndoneOnce[keys] = n;
+            lastCounts = CountsKey();
+        }
+    }
+
+    private string CountsKey() =>
+        string.Join(",", session.SwitchedOnce.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}")) + "|"
+        + string.Join(",", session.UndoneOnce.OrderBy(p => p.Key).Select(p => $"{p.Key}={p.Value}"));
+
     public void ForgetLearned()
     {
-        lock (gate) { session.Learned.Clear(); session.LearnedMixed.Clear(); }
+        lock (gate)
+        {
+            session.Learned.Clear(); session.LearnedMixed.Clear();
+            session.SwitchedOnce.Clear(); session.UndoneOnce.Clear();
+            lastCounts = CountsKey();
+        }
         LearnedChanged?.Invoke(new Dictionary<string, InputMode>(), new Dictionary<string, int>());
+        FixCountsChanged?.Invoke(new FixCounts([], []));
     }
     /// <summary>Logs the screen around each conversion too (has typed text: tests only).</summary>
     public bool Verbose { get; set; }
@@ -366,6 +394,12 @@ public sealed class Typist : IDisposable
             var copy = new Dictionary<string, InputMode>(session.Learned);
             var mixed = new Dictionary<string, int>(session.LearnedMixed);
             jobs.Add(() => LearnedChanged?.Invoke(copy, mixed));
+        }
+        if (CountsKey() is var counts && counts != lastCounts)
+        {
+            lastCounts = counts;
+            var saved = new FixCounts(new(session.SwitchedOnce), new(session.UndoneOnce));
+            jobs.Add(() => FixCountsChanged?.Invoke(saved));
         }
         if (effects.Note is { } note)
             Log($"단어 {(note.Screen == InputMode.Korean ? "한" : "영")} {note.Reason} {note.Margin:F2}{(note.Converted ? " → 변환" : "")}{(Verbose || LogWords ? $" {note.Word}" : "")}");

@@ -27,8 +27,34 @@ enum ScreenText {
     /// Accessibility; the default wait is six seconds, during which typing would stall.
     private static let timeout: Float = 0.1
 
+    /// The app the keys go to: the owner of the focused element system-wide. A panel that
+    /// takes keys without becoming the active app (Raycast, Spotlight, Alfred) is it, though
+    /// the app behind it stays frontmost; asking that app for the word finds its own field
+    /// and every fix was given up as a mismatch (2026-11-18, parallels typed in Raycast).
+    static var keyApp: NSRunningApplication? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = keyAppCache, now - cached.at < 0.25 { return cached.app }
+        var app = NSWorkspace.shared.frontmostApplication
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, timeout)
+        var pid: pid_t = 0
+        if let focused = attribute(system, kAXFocusedApplicationAttribute),
+           CFGetTypeID(focused) == AXUIElementGetTypeID(),
+           AXUIElementGetPid(focused as! AXUIElement, &pid) == .success,
+           pid != app?.processIdentifier, pid != ProcessInfo.processInfo.processIdentifier,
+           let owner = NSRunningApplication(processIdentifier: pid) {
+            app = owner
+        }
+        keyAppCache = (now, app)
+        return app
+    }
+
+    static var keyAppID: String? { keyApp?.bundleIdentifier }
+
+    nonisolated(unsafe) private static var keyAppCache: (at: TimeInterval, app: NSRunningApplication?)?
+
     static var frontmostIsTerminal: Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(terminals.contains) ?? false
+        keyAppID.map(terminals.contains) ?? false
     }
 
     private static let browsers: Set<String> = [
@@ -39,7 +65,7 @@ enum ScreenText {
     ]
 
     static var frontmostIsBrowser: Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(browsers.contains) ?? false
+        keyAppID.map(browsers.contains) ?? false
     }
 
     /// How much is selected after the caret: an address bar's suggested rest of the address.
@@ -61,7 +87,7 @@ enum ScreenText {
         guard let focused = focusedElement() else { return .text }
         let role = attribute(focused, kAXRoleAttribute) as? String
         if attribute(focused, kAXSubroleAttribute) as? String == "AXSearchField" { return .search }
-        guard let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, browsers.contains(app),
+        guard let app = keyAppID, browsers.contains(app),
               role == kAXTextFieldRole || role == kAXComboBoxRole
         else { return .text }
         var element = focused
@@ -277,7 +303,7 @@ enum ScreenText {
 
     /// The frontmost app's focused window, in global top-left coordinates.
     static func focusedWindowFrame() -> CGRect? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        guard let pid = keyApp?.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
         guard let window = attribute(app, kAXFocusedWindowAttribute),
@@ -297,7 +323,7 @@ enum ScreenText {
     /// with kAXErrorCannotComplete in Sublime Text where the app's own answered.
     private static func focusedElement() -> AXUIElement? {
         var candidates: [AXUIElement] = []
-        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+        if let pid = keyApp?.processIdentifier {
             let app = AXUIElementCreateApplication(pid)
             wakeAccessibility(app, pid)
             candidates.append(app)

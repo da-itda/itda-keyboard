@@ -198,6 +198,28 @@ public class RealUseTests
         Assert.Equal("sns", other.SwitchPressed(time + 0.5, true, () => null).Conversion?.Choices.First().Plan.Insert);
     }
 
+    /// <summary>Real use (2026-11-18): db typed in Korean mode shows 유 and makes no word the lists know, so one
+    /// switch teaches nothing; the second, even in a new session with the count carried over, does.</summary>
+    [Fact]
+    public void ASecondSwitchAfterARestartTeaches()
+    {
+        var first = new TypingSession(Pack) { SwitchWhileTyping = false };
+        var time = 0.0;
+        Type("db ", first, InputMode.Korean, ref time);
+        var press = first.SwitchPressed(time + 0.3, true, () => null);
+        var choice = press.Conversion!.Choices.First(c => c.Screen == InputMode.Korean);
+        Assert.Equal("db ", choice.Plan.Insert);
+        Assert.Empty(first.Finished(press.Conversion, choice).Learned);
+        Assert.Equal(1, first.SwitchedOnce["db"]);
+        var later = new TypingSession(Pack) { SwitchWhileTyping = false };
+        foreach (var (keys, n) in first.SwitchedOnce) later.SwitchedOnce[keys] = n;
+        time = 0;
+        Type("db ", later, InputMode.Korean, ref time);
+        var again = later.SwitchPressed(time + 0.3, true, () => null);
+        var second = again.Conversion!.Choices.First(c => c.Screen == InputMode.Korean);
+        Assert.Contains(later.Finished(again.Conversion, second).Learned, l => l.Keys == "db" && l.Meant == InputMode.English);
+    }
+
     [Fact]
     public void AWordTypedOverASwitchIsJudged()
     {

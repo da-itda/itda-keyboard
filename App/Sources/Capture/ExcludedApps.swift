@@ -27,6 +27,6 @@ enum ExcludedApps {
     ]
 
     static var frontmostIsExcluded: Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(bundleIDs.contains) ?? false
+        ScreenText.keyAppID.map(bundleIDs.contains) ?? false
     }
 }

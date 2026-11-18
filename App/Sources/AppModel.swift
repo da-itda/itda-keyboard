@@ -237,6 +237,8 @@ final class AppModel: ObservableObject {
         watchCursorService()
         converter.switchMethod = switchMethod
         session.learned = learned.entries
+        session.switchedOnce = fixCounts.switched
+        session.undoneOnce = fixCounts.undone
         session.automatic = automatic
         session.previewEnabled = showsPreview
         session.previewAlways = previewAlways
@@ -347,6 +349,16 @@ final class AppModel: ObservableObject {
 
     /// From the tap, for every key: whether it and the keys after it wait for a replacement.
     private func keyPressed(_ key: TypingSession.Key) -> KeyMonitor.KeyOutcome {
+        // A panel that takes keys without becoming the active app (Raycast, Spotlight) sends
+        // no activation: the keys going elsewhere start over as a new app would.
+        let keyApp = ScreenText.keyAppID
+        if keyApp != lastKeyApp {
+            lastKeyApp = keyApp
+            session.contextLost()
+            preview.hide()
+            refreshExcluded()
+            refreshField()
+        }
         let terminal = ScreenText.frontmostIsTerminal
         var effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
@@ -427,7 +439,18 @@ final class AppModel: ObservableObject {
         return (before, ScreenText.textAfterCaret(length: 1) ?? "")
     }
 
+    /// Fixes counted toward learning a word, kept across launches.
+    private var fixCounts = FixCounts.load()
+
+    private func saveFixCounts() {
+        let now = FixCounts(switched: session.switchedOnce, undone: session.undoneOnce)
+        guard now != fixCounts else { return }
+        fixCounts = now
+        now.save()
+    }
+
     private func carryOut(_ effects: TypingSession.Effects) {
+        defer { saveFixCounts() }
         for keys in effects.forgotten {
             forget(keys)
             DevTypingLog.write("학습 취소", ["keys": keys])
@@ -461,7 +484,7 @@ final class AppModel: ObservableObject {
                 "previous": note.previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
                 "terminal": ScreenText.frontmostIsTerminal, "line": note.line,
             ])
-            DecisionLog.append(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
+            DecisionLog.append(app: ScreenText.keyAppID ?? "?",
                                screen: note.screen == .korean ? "한" : "영", keys: note.keys,
                                previous: note.previousWasKorean.map { $0 ? "한" : "영" } ?? "?",
                                reason: note.reason, margin: note.margin, converted: note.converted)
@@ -545,11 +568,14 @@ final class AppModel: ObservableObject {
         if save { UserDefaults.standard.set(try? JSONEncoder().encode(adaptation), forKey: "fieldAdaptation") }
     }
 
+    /// The app the last key went to.
+    private var lastKeyApp: String?
+
     private func readField() {
         // Nothing is asked of an app keyboard-itda stays out of, or of the lock screen.
         guard !inExcludedApp, !monitor.isLocked else { return }
         let kind = ScreenText.focusedFieldKind()
-        let slot = Adaptation.slot(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?", kind: kind)
+        let slot = Adaptation.slot(app: ScreenText.keyAppID ?? "?", kind: kind)
         guard slot != fieldSlot || kind != fieldKind else { return }
         fieldKind = kind
         fieldSlot = slot
@@ -558,7 +584,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshExcluded() {
-        let front = NSWorkspace.shared.frontmostApplication
+        let front = ScreenText.keyApp
         // The menu itself brings keyboard-itda forward; the app before it is the one meant.
         if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
             frontAppID = front?.bundleIdentifier ?? ""
@@ -649,6 +675,9 @@ final class AppModel: ObservableObject {
 
     func forgetLearnedWords() {
         learned.clear()
+        session.switchedOnce = [:]
+        session.undoneOnce = [:]
+        saveFixCounts()
         learnedChanged()
     }
 

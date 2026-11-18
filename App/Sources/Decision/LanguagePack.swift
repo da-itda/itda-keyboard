@@ -100,3 +100,30 @@ struct LearnedWords {
         }
     }
 }
+
+/// How often each word was fixed by hand without being learned yet: a word common the
+/// other way (db shows as 유, ro as 개) is learned on its second fix, which may come days
+/// later and after a restart. Kept next to learned.json, cleared with it.
+struct FixCounts: Codable, Equatable {
+    var switched: [String: Int] = [:]
+    var undone: [String: Int] = [:]
+
+    static let file = LearnedWords.file.deletingLastPathComponent().appendingPathComponent("fixed-once.json")
+
+    static func load() -> FixCounts {
+        guard let data = try? Data(contentsOf: file),
+              let counts = try? JSONDecoder().decode(FixCounts.self, from: data)
+        else { return FixCounts() }
+        return counts
+    }
+
+    func save() {
+        do {
+            try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try JSONEncoder().encode(self).write(to: Self.file, options: .atomic)
+        } catch {
+            // Losing a count must never stop typing.
+        }
+    }
+}

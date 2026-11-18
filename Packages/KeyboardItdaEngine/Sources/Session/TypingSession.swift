@@ -926,18 +926,23 @@ public struct TypingSession: Sendable {
                 if last.taught { effects.forgotten.append(lesson.keys) }
                 if let before = last.before, last.taught { effects.learned.append((lesson.keys, before)) }
                 if last.countedMiss { effects.correction = .withdrawn(last.screen) }
+                // Nor does it count toward learning the word.
+                if !last.taught, let count = switchedOnce[lesson.keys] {
+                    switchedOnce[lesson.keys] = count > 1 ? count - 1 : nil
+                }
                 return effects
             }
-            // Fixed by hand once, done automatically from now on, if the fix makes a word:
-            // switching aside to ㅁ냥ㄷ or 한번 to gksqjs teaches nothing. Nor does a key or
-            // part of a word (ㅔ for the p of pro), and a word common the other way (ro is 개)
-            // is learned the second time it is switched.
+            // Fixed by hand once, done automatically from now on, if the fix makes a word.
+            // Nor does a key or part of a word (ㅔ for the p of pro). A fix that makes no word
+            // the lists know (db, 한번 to gksqjs, aside to ㅁ냥ㄷ) and a word common the other way
+            // (ro is 개) are learned the second time: one may be a slip, two are meant.
             // A word switched while typed and switched back: the person said what it is, as
             // with an undo, whatever it makes.
             let takesBackSwitchWhileTyping = switchedThisWord && !target.inLine
+            let makesWord = takesBackSwitchWhileTyping
+                || makesAWord(lesson.keys, meant: lesson.meant, insert: carried.plan.insert)
             var taught = target.whole && lesson.keys.count >= 2
-                && (takesBackSwitchWhileTyping || makesAWord(lesson.keys, meant: lesson.meant, insert: carried.plan.insert))
-            if taught, isCommon(lesson.keys, convertedTo: carried.screen) {
+            if taught, !makesWord || isCommon(lesson.keys, convertedTo: carried.screen) {
                 switchedOnce[lesson.keys, default: 0] += 1
                 taught = switchedOnce[lesson.keys]! >= 2
             }
@@ -1034,10 +1039,11 @@ public struct TypingSession: Sendable {
         }
     }
 
-    /// Undos per word since launch.
-    private var undoneOnce: [String: Int] = [:]
-    /// Switches by hand per word since launch, for words common the other way.
-    private var switchedOnce: [String: Int] = [:]
+    /// Undos per word, for common words learned on the second. The app keeps them across
+    /// launches: counted only since launch, a word fixed once a day was never learned (db).
+    public var undoneOnce: [String: Int] = [:]
+    /// Switches by hand per word, for words common the other way (db is 유); kept as above.
+    public var switchedOnce: [String: Int] = [:]
     /// The last switch by hand, for the switch again to take back: what it did, the mode the
     /// word was in, the word, and the key count when it was done.
     private var lastSwitch: (plan: ReplacementPlan, screen: InputMode, word: String, trailing: String, inLine: Bool,

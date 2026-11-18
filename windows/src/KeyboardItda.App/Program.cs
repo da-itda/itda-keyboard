@@ -19,6 +19,8 @@ internal static class Program
     private static string LearnedFile => System.IO.Path.Combine(Folder, "learned.json");
     /// <summary>Words learned as English with Korean after it (cpsrk as cps가): keys → English keys.</summary>
     private static string LearnedMixedFile => System.IO.Path.Combine(Folder, "learned-mixed.json");
+    /// <summary>Words fixed by hand but not learned yet, and how often (learned on the second fix).</summary>
+    private static string FixCountsFile => System.IO.Path.Combine(Folder, "fixed-once.json");
     private static string SettingsFile => System.IO.Path.Combine(Folder, "settings.json");
     private static string LogFile => System.IO.Path.Combine(Folder, "log.txt");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -44,6 +46,8 @@ internal static class Program
         using var typist = new Typist(decider) { Automatic = settings.Automatic, HanjaKeyIsSwitch = settings.HanjaKeyIsSwitch, Switch = settings.Switch, LogWords = true };
         typist.Learn(Read<Dictionary<string, InputMode>>(LearnedFile) ?? [], Read<Dictionary<string, int>>(LearnedMixedFile));
         typist.LearnedChanged += (words, mixed) => { Write(LearnedFile, words); Write(LearnedMixedFile, mixed); };
+        typist.RestoreFixCounts(Read<Typist.FixCounts>(FixCountsFile));
+        typist.FixCountsChanged += counts => Write(FixCountsFile, counts);
         var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
         typist.Logged += line => { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };
         log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 시작");

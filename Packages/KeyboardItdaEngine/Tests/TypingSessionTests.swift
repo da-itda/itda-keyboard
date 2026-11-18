@@ -334,6 +334,25 @@ struct TypingSessionTests {
         #expect(fixed.conversion?.choices.first?.plan.insert == "sns")
     }
 
+    /// Real use (2026-11-18): db typed in Korean mode shows 유, a common Korean syllable, so
+    /// the first switch teaches nothing; the count lived only until the app restarted, and db
+    /// switched on two days was never learned. The app carries the count over.
+    @Test func aSecondSwitchAfterARestartTeaches() throws {
+        var first = try session()
+        var time = 0.0
+        _ = type("db ", &first, mode: .korean, at: &time)
+        let once = pressSwitch(&first, shown: .korean, at: time + 0.3)
+        #expect(once.conversion?.choices.first { $0.screen == .korean }?.plan.insert == "db ")
+        #expect(first.learned["db"] == nil)
+        #expect(first.switchedOnce["db"] == 1)
+        var later = try session()
+        later.switchedOnce = first.switchedOnce
+        time = 0
+        _ = type("db ", &later, mode: .korean, at: &time)
+        let twice = pressSwitch(&later, shown: .korean, at: time + 0.3)
+        #expect(twice.effects.learned.contains { $0.keys == "db" && $0.meant == .english })
+    }
+
     /// A word the session switched, gone back over and typed again as another word in the
     /// mode the switch left: judged as any word (해주세요 typed gowntpdy in English mode).
     @Test func aWordTypedOverASwitchIsJudged() throws {

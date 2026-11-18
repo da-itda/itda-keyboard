@@ -78,7 +78,7 @@ final class Converter {
                  knownScreen: Bool = false, composeKeys: String = "", startsField: Bool = false,
                  replaced: @escaping () -> Void,
                  done: @escaping (ConversionRecord, (InputMode, ReplacementPlan)?) -> Void) {
-        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+        let app = ScreenText.keyAppID ?? "?"
         func finish(_ result: ConversionRecord.Result, chosen: (InputMode, ReplacementPlan)? = nil,
                     check: ScreenText.Check = .skipped, commitWaited: Double = 0, replaceMs: Double = 0,
                     landed: ScreenText.Check = .skipped) {

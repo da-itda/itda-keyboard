@@ -884,14 +884,21 @@ public sealed class TypingSession
                     if (previous.Taught) effects.Forgotten.Add(lessonKeys);
                     if (previous.Before is { } restored && previous.Taught) effects.Learned.Add((lessonKeys, restored));
                     if (previous.CountedMiss) effects.Correction = new Correction(CorrectionKind.Withdrawn, previous.Screen);
+                    // Nor does it count toward learning the word.
+                    if (!previous.Taught && switchedOnce.TryGetValue(lessonKeys, out var count))
+                    {
+                        if (count > 1) switchedOnce[lessonKeys] = count - 1; else switchedOnce.Remove(lessonKeys);
+                    }
                     return effects;
                 }
-                // Fixed by hand once, done automatically from now on, if the fix makes a word.
+                // Fixed by hand once, done automatically from now on, if the fix makes a word. A fix that makes no
+                // word the lists know (db, 한번 to gksqjs) and a word common the other way (ro is 개) are learned the
+                // second time: one may be a slip, two are meant.
                 // A word switched while typed and switched back: the person said what it is.
                 var takesBackSwitchWhileTyping = switchedThisWord && !target.InLine;
-                var taught = target.Whole && lessonKeys.Length >= 2
-                    && (takesBackSwitchWhileTyping || MakesAWord(lessonKeys, lessonMeant, carried.Plan.Insert));
-                if (taught && IsCommon(lessonKeys, carried.Screen))
+                var makesWord = takesBackSwitchWhileTyping || MakesAWord(lessonKeys, lessonMeant, carried.Plan.Insert);
+                var taught = target.Whole && lessonKeys.Length >= 2;
+                if (taught && (!makesWord || IsCommon(lessonKeys, carried.Screen)))
                 {
                     switchedOnce[lessonKeys] = switchedOnce.GetValueOrDefault(lessonKeys) + 1;
                     taught = switchedOnce[lessonKeys] >= 2;
@@ -996,9 +1003,12 @@ public sealed class TypingSession
             : decider.EnglishWords.Count(keys) >= decider.Limits.KnownEnglish || korean.Any(Text.IsLoneJamo);
     }
 
-    /// <summary>Undos per word since launch.</summary>
+    /// <summary>Undos per word, for common words learned on the second. The app keeps them across launches:
+    /// counted only since launch, a word fixed once a day was never learned (db).</summary>
+    public Dictionary<string, int> UndoneOnce => undoneOnce;
     private readonly Dictionary<string, int> undoneOnce = new(StringComparer.Ordinal);
-    /// <summary>Switches by hand per word since launch, for words common the other way.</summary>
+    /// <summary>Switches by hand per word, for words common the other way (db is 유); kept as above.</summary>
+    public Dictionary<string, int> SwitchedOnce => switchedOnce;
     private readonly Dictionary<string, int> switchedOnce = new(StringComparer.Ordinal);
 
     private sealed record SwitchRecord(ReplacementPlan Plan, InputMode Screen, string Word, string Trailing, bool InLine,
