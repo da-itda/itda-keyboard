@@ -19,6 +19,14 @@ public readonly record struct FrontApp(nint Window, string Program, string Class
         "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow", "mintty", "PuTTY",
     };
 
+    /// <summary>Browsers, whose address bar fills in the rest of an address, selected, as the person types.</summary>
+    private static readonly HashSet<string> BrowserPrograms = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "brave", "whale", "opera", "vivaldi", "arc", "zen", "floorp",
+    };
+
+    public bool Browser => BrowserPrograms.Contains(Program);
+
     /// <summary>Cheap: the window class alone, for the hook to use at once.</summary>
     public static bool LooksLikeTerminal(nint window) => TerminalClasses.Contains(Native.ClassName(window));
 

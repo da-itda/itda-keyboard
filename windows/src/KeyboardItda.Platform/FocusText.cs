@@ -42,6 +42,24 @@ public static class FocusText
         }
     }
 
+    /// <summary>How much is selected in the focused field: an address bar's suggested rest of the address.
+    /// Null when the field does not say.</summary>
+    public static int? SelectionLength()
+    {
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element?.TryGetCurrentPattern(TextPattern.Pattern, out var found) != true) return null;
+            var selection = ((TextPattern)found).GetSelection();
+            return selection.Length == 0 ? 0 : selection[0].GetText(-1).Length;
+        }
+        catch (Exception exception) when (exception is ElementNotAvailableException or InvalidOperationException
+                                              or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>All the focused field's text (for checks), or null.</summary>
     public static string? Document()
     {

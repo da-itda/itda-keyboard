@@ -27,6 +27,8 @@ public sealed class Typist : IDisposable
     private nint frontWindow;
     private string? focusId;
     private bool terminal;
+    /// <summary>The front app is a browser (its address bar may hold a selected suggestion).</summary>
+    private bool browser;
     private bool password;
     /// <summary>The app and field kind last logged.</summary>
     private string? lastPlace;
@@ -185,6 +187,7 @@ public sealed class Typist : IDisposable
             frontWindow = app.Window;
             focusId = field.Id;
             terminal = app.Terminal || field.Terminal;
+            browser = app.Browser;
             password = field.Password;
             mode = state is { } known ? known.Hangul ? InputMode.Korean : InputMode.English : null;
         }
@@ -439,9 +442,21 @@ public sealed class Typist : IDisposable
 
     private void Convert(TypingSession.Conversion conversion)
     {
-        bool inTerminal;
+        bool inTerminal, inBrowser, startsField;
         InputMode? current;
-        lock (gate) { inTerminal = terminal; current = mode; }
+        lock (gate)
+        {
+            inTerminal = terminal; inBrowser = browser; current = mode;
+            // Nothing before the word on its line since the caret last moved: in a browser that does not say
+            // what is selected, it may be the address bar (as on the Mac).
+            var before = session.Line.BeforeCaret;
+            startsField = conversion.Kind switch
+            {
+                TypingSession.Kind.WhileTyping => before.Length == 0,
+                TypingSession.Kind.Automatic => !before[..Math.Max(0, before.Length - 1)].Any(char.IsWhiteSpace),
+                _ => false,
+            };
+        }
         var holds = conversion.Kind is TypingSession.Kind.Automatic or TypingSession.Kind.WhileTyping;
         var replacedDone = false;
         void Replaced()
@@ -515,6 +530,9 @@ public sealed class Typist : IDisposable
             KoreanIme.Switch(target, hangul: false);
             Thread.Sleep(CommitWaitMs);
         }
+        // An address bar's selected suggestion would take the first Backspace: taken first where it may be.
+        var selected = inTerminal ? 0 : FocusText.SelectionLength();
+        if (selected is { } length ? length > 0 : startsField && inBrowser) InputPoster.ForwardDelete();
         InputPoster.Backspaces(plan.DeleteCount);
         InputPoster.Text(plan.Insert);
         if (plan.Target == InputMode.Korean)

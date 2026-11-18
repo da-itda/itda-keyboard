@@ -167,6 +167,12 @@ public static class InputPoster
         while (Stopwatch.GetTimestamp() < until) Thread.Yield();
     }
 
+    /// <summary>Delete once: takes away text selected after the caret, such as the rest of an address a
+    /// browser's address bar fills in as the person types (dri, then ve.google.com selected), which the first
+    /// Backspace would take instead of a letter (ㅇdri left on the Mac, 2026-11-10). Nothing selected at the
+    /// end of the text, it does nothing.</summary>
+    public static int ForwardDelete() => Keys([0x2E], BackspacePause);
+
     public static int Backspaces(int count, double? pause = null) => Keys(Enumerable.Repeat(Back, count), pause ?? BackspacePause);
 
     /// <summary>Text as it is, past any input method (each UTF-16 unit as a Unicode key).</summary>
