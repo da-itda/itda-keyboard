@@ -358,6 +358,22 @@ enum Probe {
         inGhostty = CommandLine.arguments.contains("--ghostty")
         inTerminal = inGhostty || CommandLine.arguments.contains("--terminal")
         viaApp = CommandLine.arguments.contains("--via-app")
+        // Each result line as soon as it is known, even through a pipe.
+        setvbuf(stdout, nil, _IOLBF, 0)
+        // A run that stops making progress (once it sat for minutes typing nothing) records
+        // where its threads are and ends, rather than holding the probe window open.
+        let limit = CommandLine.arguments.firstIndex(of: "--limit-s")
+            .flatMap { Double(CommandLine.arguments[$0 + 1]) } ?? 180
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
+            let out = FileManager.default.currentDirectoryPath + "/App/.build/probe/hang-sample.txt"
+            let sample = Process()
+            sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            sample.arguments = [String(getpid()), "2", "-file", out]
+            try? sample.run()
+            sample.waitUntilExit()
+            print("중단: \(Int(limit))초 넘게 걸려 멈춤 (스레드 기록 \(out))")
+            exit(2)
+        }
         Task { @MainActor in
             let passed = await runAll()
             exit(passed ? 0 : 1)

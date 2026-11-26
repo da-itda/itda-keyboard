@@ -60,7 +60,11 @@ fi
 app_was_running=$(pgrep -x keyboard-itda >/dev/null && echo yes || echo no)
 if [[ $via_app == no && $app_was_running == yes ]]; then pkill -x keyboard-itda || true; sleep 0.5; fi
 rc=0
-"$root/App/.build/debug/keyboard-itda" "${@:---probe}" || rc=$?
+# Without --probe the binary starts as the ordinary app (its first-run window), so it is
+# always passed, whatever else was given.
+args=("$@")
+[[ ${args[(Ie)--probe]} -eq 0 ]] && args=(--probe "${args[@]}")
+"$root/App/.build/debug/keyboard-itda" "${args[@]}" || rc=$?
 if [[ $via_app == no && $app_was_running == yes ]]; then open "$HOME/Applications/keyboard-itda.app"; fi
 if [[ $via_app == yes ]]; then
   pkill -x keyboard-itda || true

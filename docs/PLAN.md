@@ -243,6 +243,7 @@
   - Raycast(parallels 검색): Raycast 같은 떠 있는 창(Spotlight, Alfred도)은 앞 앱이 되지 않아, 키보드잇다가 뒤의 Aside 입력칸 글자를 읽고 "화면 불일치로 취소"(04:53 기록). → 키가 실제로 가는 앱(시스템 전체 포커스 앱)을 기준으로 화면 확인·터미널/브라우저 구분·제외 앱·입력칸 적응·기록. 그 앱이 바뀌면 새 앱처럼 처음부터
   - `/ㅣlogin`(11-16, Ghostty의 Claude Code `/` 명령): 스위치가 `ㅣㅐ햐ㅜ` 4자를 지우고 login을 넣었는데 앞의 ㅣ가 남음(터미널이라 화면 확인 없음). 기록에서 같은 꼴은 이 1번 — 재현 필요
     - 10-29 `ㅣlogitech`(Ghostty)도 같은 꼴. 기록의 ㅣ로 시작하는 Ghostty 한→영 변환 23번 중 보고된 것은 2번이라 늘 생기지는 않음. 실제 앱 시험에 세 경우 추가(`/login` 스위치, `/l`⌫`login` 스위치, `logitech` 치는 중) — `Tools/probe.sh --ghostty --via-app --auto`(따로 띄운 Ghostty의 빈 zsh 줄, 엔터 없음). Mac이 빌 때 실행, 빈 줄에서 안 나오면 Claude Code 안에서
+    - 11-26 첫 실행: probe.sh가 다른 옵션을 받으면 `--probe`를 빼서 시험 대신 보통 앱(첫 설정 창)이 떠 5분간 아무것도 안 침 → 항상 `--probe`를 넘기게 고침. 결과 줄은 바로 출력, 180초(`--limit-s`) 넘으면 스레드 기록(App/.build/probe/hang-sample.txt) 남기고 끝냄. 세 경우 결과는 아직 없음
   - 학습 기간: 따로 없음. 고치는 즉시(일부는 두 번째에) 영구 저장, 입력칸 성향(bias)은 고칠 때마다 조금씩. 학습 단어 103개
   - 측정: 시나리오·`langpack mixed` 그대로. 테스트 Mac 119·윈도우 52. Mac 빌드 55
   - 윈도우판 주소창 자동완성(Mac ①의 이식, 2026-11-18): 지우기 전에 UI Automation으로 선택 길이를 읽어 있으면 Delete 한 번, 못 읽는 브라우저(chrome·msedge·firefox·whale 등)는 줄의 첫 단어일 때만. 빌드·테스트 52 통과, PC에 배포. 실제 확인은 `windows/tools/probe-autocomplete.ps1`(한글 글자가 끝나면 hub.com을 선택된 채 붙이는 시험 페이지에 한글 상태로 git) — 첫 실행에서 시험 창이 앞으로 안 나왔고 PC를 누가 쓰는 기록이 보여 멈춤. 11-26 PC가 빈 때 확인: 시험 페이지가 제안을 붙인 뒤(매번 1번) Delete 없는 빌드는 `햣git`(같은 증상), 지금 빌드는 `git` 두 번 모두
