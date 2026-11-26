@@ -51,6 +51,7 @@ struct LearnedWords {
 
     static func load() -> LearnedWords {
         var words = LearnedWords()
+        words.loadHere()
         guard let data = try? Data(contentsOf: file),
               let stored = try? JSONDecoder().decode([String: String].self, from: data)
         else { return words }
@@ -70,6 +71,35 @@ struct LearnedWords {
         save()
     }
 
+    /// Lessons that hold only in the kind of field they were taught in (app|kind, as the
+    /// adaptation's slots): db is meant in a terminal, its 유 is "you" in a chat. Kept in
+    /// learned-here.json.
+    private(set) var here: [String: [String: InputMode]] = [:]
+
+    static let hereFile = file.deletingLastPathComponent().appendingPathComponent("learned-here.json")
+
+    mutating func loadHere() {
+        guard let data = try? Data(contentsOf: Self.hereFile),
+              let stored = try? JSONDecoder().decode([String: [String: String]].self, from: data)
+        else { return }
+        here = stored.mapValues { $0.mapValues { $0 == "korean" ? .korean : .english } }
+    }
+
+    mutating func learn(_ keys: String, meant: InputMode, onlyIn slot: String) {
+        here[slot, default: [:]][keys] = meant
+        saveHere()
+    }
+
+    /// The lessons for a field: everywhere's, then this kind of field's over them.
+    func lessons(in slot: String) -> [String: InputMode] {
+        entries.merging(here[slot] ?? [:]) { _, local in local }
+    }
+
+    private func saveHere() {
+        let stored = here.mapValues { $0.mapValues { $0 == .korean ? "korean" : "english" } }
+        try? JSONEncoder().encode(stored).write(to: Self.hereFile, options: .atomic)
+    }
+
     mutating func learnMixed(_ keys: String, headKeys: Int) {
         mixed[keys] = headKeys
         entries[keys] = nil
@@ -80,12 +110,19 @@ struct LearnedWords {
         entries[keys] = nil
         mixed[keys] = nil
         save()
+        if here.values.contains(where: { $0[keys] != nil }) {
+            for slot in here.keys { here[slot]?[keys] = nil }
+            here = here.filter { !$0.value.isEmpty }
+            saveHere()
+        }
     }
 
     mutating func clear() {
         entries.removeAll()
         mixed.removeAll()
         save()
+        here.removeAll()
+        saveHere()
     }
 
     private func save() {

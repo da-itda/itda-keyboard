@@ -51,6 +51,18 @@ enum ScreenText {
 
     static var keyAppID: String? { keyApp?.bundleIdentifier }
 
+    /// Whether the field with the keyboard is another one than at the last call: a modal or
+    /// a panel opened from the keyboard moves the focus without a click (Aside's modal kept
+    /// the line of the page behind it). Nil when the app does not say.
+    static func focusMoved() -> Bool? {
+        guard let focused = focusedElement() else { return nil }
+        defer { lastFocused = focused }
+        guard let last = lastFocused else { return false }
+        return !CFEqual(last, focused)
+    }
+
+    nonisolated(unsafe) private static var lastFocused: AXUIElement?
+
     nonisolated(unsafe) private static var keyAppCache: (at: TimeInterval, app: NSRunningApplication?)?
 
     static var frontmostIsTerminal: Bool {

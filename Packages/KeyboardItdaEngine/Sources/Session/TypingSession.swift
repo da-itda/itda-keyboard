@@ -1011,18 +1011,25 @@ public struct TypingSession: Sendable {
     /// taken for the switch): 것은 kept English, aside turned to ㅁ냥ㄷ.
     public func learnedNotWorthKeeping() -> [String] {
         learned.compactMap { keys, meant in
-            let insert = meant == .korean ? Self.reading(keys, .korean) : keys
-            // A key on its own (ㅠ kept as b), or two keys that are a common Korean word kept
-            // English (개 as ro): parts of words switched on the way.
+            // A key on its own (ㅠ kept as b): part of a word switched on the way.
             if keys.count < 2 { return keys }
             // A word taught English with a particle after it, kept whole (첸가 or cpsrk from
             // before the switch offered cps가): the taught word and the particle decide it.
             if JosaSplitter.candidates(typed: keys).contains(where: { $0.head.count >= 2 && learned[$0.head] == .english }) {
                 return keys
             }
-            if meant == .english, keys.count <= 2, isCommon(keys, convertedTo: .korean) { return keys }
-            return makesAWord(keys, meant: meant, insert: insert) ? nil : keys
+            // Words that make no listed word, or two keys common the other way (db as 유), are
+            // learned only on a second fix now: kept, they were meant. Dropping them here undid
+            // what the person taught at every launch (db, sns, dns, do; 2026-11-18, 11-26).
+            return nil
         }
+    }
+
+    /// Whether a lesson holds only where it was taught (the app keeps it per kind of field):
+    /// a word of two keys or fewer that is common the other way. db is meant in a terminal,
+    /// but its 유 is "you" in a chat (롱 에즈 유), so learned everywhere it would turn that to db.
+    public func learnsOnlyHere(_ keys: String, meant: InputMode) -> Bool {
+        keys.count <= 2 && isCommon(keys, convertedTo: meant == .english ? .korean : .english)
     }
 
     /// Whether a fix by hand turned the word into something worth learning: Korean with no

@@ -236,7 +236,7 @@ final class AppModel: ObservableObject {
         SystemIndicator.apply(shown: showsSystemIndicator)
         watchCursorService()
         converter.switchMethod = switchMethod
-        session.learned = learned.entries
+        session.learned = learned.lessons(in: fieldSlot)
         session.switchedOnce = fixCounts.switched
         session.undoneOnce = fixCounts.undone
         session.automatic = automatic
@@ -360,6 +360,12 @@ final class AppModel: ObservableObject {
             refreshField()
         }
         let terminal = ScreenText.frontmostIsTerminal
+        // A word starting in another field than the last word (a modal opened from the
+        // keyboard): what the line held belongs to the field behind.
+        if case .letter = key, session.buffer.current.isEmpty, !terminal, ScreenText.focusMoved() == true {
+            session.contextLost()
+            DevTypingLog.write("입력칸 바뀜", [:])
+        }
         var effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
         // The word is fixed before the key that ended it reaches the app.
@@ -461,7 +467,12 @@ final class AppModel: ObservableObject {
             DevTypingLog.write("학습", ["keys": lesson.keys, "meant": "섞음", "head": lesson.headKeys, "field": fieldSlot])
         }
         for lesson in effects.learned {
-            remember(lesson.keys, meant: lesson.meant)
+            if session.learnsOnlyHere(lesson.keys, meant: lesson.meant) {
+                learned.learn(lesson.keys, meant: lesson.meant, onlyIn: fieldSlot)
+                learnedChanged()
+            } else {
+                remember(lesson.keys, meant: lesson.meant)
+            }
             // The place leans toward what the person meant there, from now on.
             adaptation.record(slot: fieldSlot, meant: lesson.meant)
             applyAdaptation()
@@ -579,6 +590,7 @@ final class AppModel: ObservableObject {
         guard slot != fieldSlot || kind != fieldKind else { return }
         fieldKind = kind
         fieldSlot = slot
+        session.learned = learned.lessons(in: slot)
         applyAdaptation(save: false)
         DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
     }
@@ -665,10 +677,11 @@ final class AppModel: ObservableObject {
     }
 
     private func learnedChanged() {
-        session.learned = learned.entries
+        session.learned = learned.lessons(in: fieldSlot)
         session.learnedMixed = learned.mixed
-        learnedCount = learned.entries.count + learned.mixed.count
-        learnedList = (learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) }
+        let here = learned.here.values.flatMap { $0.map { LearnedEntry(keys: $0.key, meant: $0.value) } }
+        learnedCount = learned.entries.count + learned.mixed.count + here.count
+        learnedList = (learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) } + here
             + learned.mixed.map { LearnedEntry(keys: $0.key, meant: .korean, headKeys: $0.value) })
             .sorted { $0.keys < $1.keys }
     }

@@ -975,8 +975,7 @@ public sealed class TypingSession
         var result = new List<string>();
         foreach (var (keys, meant) in Learned)
         {
-            var insert = meant == InputMode.Korean ? Reading(keys, InputMode.Korean) : keys;
-            // A key on its own, or two keys that are a common Korean word kept English (개 as ro).
+            // A key on its own (ㅠ kept as b): part of a word switched on the way.
             if (keys.Length < 2) { result.Add(keys); continue; }
             // A word taught English with a particle after it, kept whole (첸가 or cpsrk from before
             // the switch offered cps가): the taught word and the particle decide it.
@@ -986,11 +985,16 @@ public sealed class TypingSession
                 result.Add(keys);
                 continue;
             }
-            if (meant == InputMode.English && keys.Length <= 2 && IsCommon(keys, InputMode.Korean)) { result.Add(keys); continue; }
-            if (!MakesAWord(keys, meant, insert)) result.Add(keys);
+            // Words that make no listed word, or two keys common the other way (db as 유), are learned only on a
+            // second fix now: kept, they were meant (dropping them undid db, sns, dns, do at every launch).
         }
         return result;
     }
+
+    /// <summary>Whether a lesson holds only where it was taught (the app keeps it per kind of field): a word of
+    /// two keys or fewer that is common the other way (db is meant in a terminal, its 유 is "you" in a chat).</summary>
+    public bool LearnsOnlyHere(string keys, InputMode meant) =>
+        keys.Length <= 2 && IsCommon(keys, meant == InputMode.English ? InputMode.Korean : InputMode.English);
 
     /// <summary>Whether a fix by hand turned the word into something worth learning: Korean with no
     /// lone jamo, or English that is a listed word or came from broken Korean.</summary>

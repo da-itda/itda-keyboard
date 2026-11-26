@@ -353,6 +353,18 @@ struct TypingSessionTests {
         #expect(twice.effects.learned.contains { $0.keys == "db" && $0.meant == .english })
     }
 
+    /// Real use (2026-11-18, 11-26): the cleanup at launch dropped what the person taught on a
+    /// second fix (db, sns, dns). It keeps them now; db, common the other way as 유 ("you" in
+    /// a chat), is a lesson for where it was taught only.
+    @Test func taughtWordsSurviveTheLaunchCleanup() throws {
+        var session = try session()
+        session.learned = ["db": .english, "sns": .english, "dns": .english, "b": .english]
+        #expect(session.learnedNotWorthKeeping() == ["b"])
+        #expect(session.learnsOnlyHere("db", meant: .english))
+        #expect(!session.learnsOnlyHere("sns", meant: .english))
+        #expect(!session.learnsOnlyHere("github", meant: .english))
+    }
+
     /// A word the session switched, gone back over and typed again as another word in the
     /// mode the switch left: judged as any word (해주세요 typed gowntpdy in English mode).
     @Test func aWordTypedOverASwitchIsJudged() throws {

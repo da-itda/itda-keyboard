@@ -27,6 +27,22 @@ enum ExcludedApps {
     ]
 
     static var frontmostIsExcluded: Bool {
-        ScreenText.keyAppID.map(bundleIDs.contains) ?? false
+        guard let app = ScreenText.keyApp else { return false }
+        return app.bundleIdentifier.map(bundleIDs.contains) ?? false || isGame(app)
     }
+
+    /// Games read the keys themselves: WASD held to move in Korean mode was taken for words,
+    /// and Backspaces and letters went into the game (World of Warcraft, 12 times on
+    /// 2026-11-26). Known by the category the app gives itself (public.app-category.games,
+    /// role-playing-games, …).
+    private static func isGame(_ app: NSRunningApplication) -> Bool {
+        guard let id = app.bundleIdentifier else { return false }
+        if let known = gameCache[id] { return known }
+        let category = app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String }
+        let game = category.map { $0.hasPrefix("public.app-category.") && $0.hasSuffix("games") } ?? false
+        gameCache[id] = game
+        return game
+    }
+
+    nonisolated(unsafe) private static var gameCache: [String: Bool] = [:]
 }

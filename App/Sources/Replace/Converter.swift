@@ -117,6 +117,9 @@ final class Converter {
                     DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { judge(attempt: attempt + 1) }
                     return
                 }
+                // What was there, for the development log only: why a field never matches
+                // (Aside's modal, 2026-11-26).
+                DevTypingLog.write("화면 확인 다름", ["read": before, "expected": plans.map(\.1.expectedOnScreen)])
                 return finish(.screenMismatch, check: .mismatched)
             }
             if knownScreen, plans.count == 1 {
@@ -140,8 +143,16 @@ final class Converter {
             // An address bar fills in the rest of an address, selected, as the person types: the
             // first Backspace took that, and a letter of the word stayed (ㅇdri, e디도서 in a
             // browser that tells nothing). Taken first where it may be there.
+            // In a browser Delete also goes when nothing is said to be after the caret: it then
+            // takes only what may be there unannounced, a suggestion, and nothing of the text.
             let selected = untrusted ? 0 : ScreenText.selectionLength()
-            let clearsSelection = selected.map { $0 > 0 } ?? (startsField && ScreenText.frontmostIsBrowser)
+            let browser = !untrusted && ScreenText.frontmostIsBrowser
+            let nothingAfter = browser && ScreenText.textAfterCaret(length: 1) == ""
+            let clearsSelection = selected.map { $0 > 0 } ?? (startsField && browser) || nothingAfter
+            if browser {
+                DevTypingLog.write("지우기 전", ["selected": selected ?? -1, "nothingAfter": nothingAfter,
+                                              "startsField": startsField, "delete": clearsSelection])
+            }
             let replace = { [self] (commitWaited: Double) in
                 if clearsSelection { EventPoster.forwardDelete() }
                 EventPoster.backspaces(plan.deleteCount, paced: untrusted)
