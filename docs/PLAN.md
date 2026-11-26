@@ -244,7 +244,7 @@
   - `/ㅣlogin`(11-16, Ghostty의 Claude Code `/` 명령): 스위치가 `ㅣㅐ햐ㅜ` 4자를 지우고 login을 넣었는데 앞의 ㅣ가 남음(터미널이라 화면 확인 없음). 기록에서 같은 꼴은 이 1번 — 재현 필요
   - 학습 기간: 따로 없음. 고치는 즉시(일부는 두 번째에) 영구 저장, 입력칸 성향(bias)은 고칠 때마다 조금씩. 학습 단어 103개
   - 측정: 시나리오·`langpack mixed` 그대로. 테스트 Mac 119·윈도우 52. Mac 빌드 55
-  - 윈도우판 주소창 자동완성(Mac ①의 이식, 2026-11-18): 지우기 전에 UI Automation으로 선택 길이를 읽어 있으면 Delete 한 번, 못 읽는 브라우저(chrome·msedge·firefox·whale 등)는 줄의 첫 단어일 때만. 빌드·테스트 52 통과, PC에 배포. 실제 확인은 `windows/tools/probe-autocomplete.ps1`(한글 글자가 끝나면 hub.com을 선택된 채 붙이는 시험 페이지에 한글 상태로 git) — 첫 실행에서 시험 창이 앞으로 안 나왔고 PC를 누가 쓰는 기록이 보여 멈춤. PC가 비었을 때 다시
+  - 윈도우판 주소창 자동완성(Mac ①의 이식, 2026-11-18): 지우기 전에 UI Automation으로 선택 길이를 읽어 있으면 Delete 한 번, 못 읽는 브라우저(chrome·msedge·firefox·whale 등)는 줄의 첫 단어일 때만. 빌드·테스트 52 통과, PC에 배포. 실제 확인은 `windows/tools/probe-autocomplete.ps1`(한글 글자가 끝나면 hub.com을 선택된 채 붙이는 시험 페이지에 한글 상태로 git) — 첫 실행에서 시험 창이 앞으로 안 나왔고 PC를 누가 쓰는 기록이 보여 멈춤. 11-26 PC가 빈 때 확인: 시험 페이지가 제안을 붙인 뒤(매번 1번) Delete 없는 빌드는 `햣git`(같은 증상), 지금 빌드는 `git` 두 번 모두
 - [x] **사용 의견 "전역인가? Aside 모달에서 안 됨, 한 글자 남음(r고기)"(2026-11-26)**:
   - 전역: 시스템 전체 키 가로채기(CGEventTap)라 모든 앱. 빠지는 곳은 원격·가상 머신 창, 잠금 화면·암호 칸, 메뉴에서 끈 앱. Raycast는 빌드 55 뒤 7번 모두 바뀜(화면 확인 일치)
   - 게임 제외: World of Warcraft에서 한글 상태 WASD 이동이 단어로 잡혀 ⌫와 글자를 게임에 12번 보냄. → 앱이 스스로 밝힌 분류가 게임(`public.app-category.*games`)이면 제외 앱. 윈도우판은 아직
@@ -252,6 +252,7 @@
   - 한 글자 남음(r고기): 화면 확인이 되는 Aside 치는 중 변환 49번은 뒤 확인도 모두 일치 — 남는 것은 화면을 못 읽는 곳(Aside "AX 미지원" 6번)·모달로 추정. 브라우저에서는 커서 뒤에 아무것도 없다고 하면 Delete도 보냄(그때 Delete는 제안만 지우고 글자는 못 지움), 개발 기록 `지우기 전`에 선택·Delete 여부. 재현 캡처 기다림
   - 학습이 사라지던 것: 앱을 켤 때마다 "스위치가 지금 가르치지 않을 단어" 정리가 사용자가 가르친 db·sns·dns·do를 지움(11-18, 11-26). 빌드 55부터 그런 단어는 두 번째 고침에 배우므로 정리는 한 글자·조사 붙은 통째 단어만. 2키 이하·반대 언어에서 흔한 단어(db=유: 카카오톡에서는 "롱 에즈 유"의 you)는 가르친 입력칸 종류에서만 학습(`learned-here.json`, `learnsOnlyHere`). db는 Ghostty 터미널·Sublime에, sns·dns는 다시 넣음(백업 learned.before-build57.json)
   - 테스트 Mac 120·윈도우 52. Mac 빌드 57
+- [x] 윈도우판 제외 앱·가르친 곳 학습(2026-11-26): 원격·가상 머신(mstsc, vmconnect, VirtualBox, VMware, AnyDesk, TeamViewer, RustDesk, Parsec)과 게임은 키를 건드리지 않음. 게임은 설치 폴더(steamapps, Epic, Battle.net, World of Warcraft, Riot, XboxGames, 넥슨·엔씨 등)나 전체 화면 Direct3D(`SHQueryUserNotificationState`=3)로 앎 — 윈도우 앱은 분류를 밝히지 않음. 2키 이하·반대 언어에서 흔한 단어는 프로그램|종류(터미널/글칸)별로 학습(`learned-here.json`). 빌드·테스트 52, PC 배포
 - [ ] 사용자 테스트 2차 (`docs/testing.md`)
 
 검토 사항 (M3):

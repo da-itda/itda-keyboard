@@ -21,6 +21,8 @@ internal static class Program
     private static string LearnedMixedFile => System.IO.Path.Combine(Folder, "learned-mixed.json");
     /// <summary>Words fixed by hand but not learned yet, and how often (learned on the second fix).</summary>
     private static string FixCountsFile => System.IO.Path.Combine(Folder, "fixed-once.json");
+    /// <summary>Lessons that hold only in one kind of place (db in a terminal): program|kind → keys → mode.</summary>
+    private static string LearnedHereFile => System.IO.Path.Combine(Folder, "learned-here.json");
     private static string SettingsFile => System.IO.Path.Combine(Folder, "settings.json");
     private static string LogFile => System.IO.Path.Combine(Folder, "log.txt");
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -47,6 +49,8 @@ internal static class Program
         typist.Learn(Read<Dictionary<string, InputMode>>(LearnedFile) ?? [], Read<Dictionary<string, int>>(LearnedMixedFile));
         typist.LearnedChanged += (words, mixed) => { Write(LearnedFile, words); Write(LearnedMixedFile, mixed); };
         typist.RestoreFixCounts(Read<Typist.FixCounts>(FixCountsFile));
+        typist.LearnHere(Read<Dictionary<string, Dictionary<string, InputMode>>>(LearnedHereFile));
+        typist.LearnedHereChanged += here => Write(LearnedHereFile, here);
         typist.FixCountsChanged += counts => Write(FixCountsFile, counts);
         var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
         typist.Logged += line => { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };

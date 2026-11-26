@@ -30,6 +30,14 @@ public sealed class Typist : IDisposable
     /// <summary>The front app is a browser (its address bar may hold a selected suggestion).</summary>
     private bool browser;
     private bool password;
+    /// <summary>A remote desktop, virtual machine or game is in front: keys are left alone.</summary>
+    private bool excluded;
+    /// <summary>The kind of place the keys go (program, terminal or text): lessons of two keys common the other
+    /// way hold only there (db in a terminal, its 유 is "you" in a chat).</summary>
+    private string slot = "";
+    /// <summary>Lessons for everywhere, and per slot; the session's are the two together.</summary>
+    private readonly Dictionary<string, InputMode> learnedAll = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, InputMode>> learnedHere = new(StringComparer.Ordinal);
     /// <summary>The app and field kind last logged.</summary>
     private string? lastPlace;
     /// <summary>The Korean IME's mode in the focused window: read when the focus moves, followed
@@ -84,12 +92,38 @@ public sealed class Typist : IDisposable
     {
         lock (gate)
         {
-            foreach (var (keys, meant) in words) session.Learned[keys] = meant;
+            foreach (var (keys, meant) in words) learnedAll[keys] = meant;
             foreach (var (keys, head) in mixed ?? new Dictionary<string, int>()) session.LearnedMixed[keys] = head;
+            ApplyLessons();
         }
     }
 
-    public int LearnedCount { get { lock (gate) return session.Learned.Count + session.LearnedMixed.Count; } }
+    public int LearnedCount
+    {
+        get { lock (gate) return learnedAll.Count + session.LearnedMixed.Count + learnedHere.Values.Sum(d => d.Count); }
+    }
+
+    /// <summary>Lessons that hold only in one kind of place, as saved (slot → keys → mode).</summary>
+    public event Action<Dictionary<string, Dictionary<string, InputMode>>>? LearnedHereChanged;
+
+    public void LearnHere(Dictionary<string, Dictionary<string, InputMode>>? here)
+    {
+        if (here is null) return;
+        lock (gate)
+        {
+            foreach (var (place, words) in here) learnedHere[place] = new(words, StringComparer.Ordinal);
+            ApplyLessons();
+        }
+    }
+
+    /// <summary>Under the lock: the session's lessons for the place the keys go now.</summary>
+    private void ApplyLessons()
+    {
+        session.Learned.Clear();
+        foreach (var (keys, meant) in learnedAll) session.Learned[keys] = meant;
+        if (learnedHere.TryGetValue(slot, out var local))
+            foreach (var (keys, meant) in local) session.Learned[keys] = meant;
+    }
 
     /// <summary>How often each word was fixed by hand without being learned yet (db shows as 유, a word common
     /// the other way, learned on its second fix days later and after a restart): saved as switched and undone.</summary>
@@ -118,11 +152,13 @@ public sealed class Typist : IDisposable
         lock (gate)
         {
             session.Learned.Clear(); session.LearnedMixed.Clear();
+            learnedAll.Clear(); learnedHere.Clear();
             session.SwitchedOnce.Clear(); session.UndoneOnce.Clear();
             lastCounts = CountsKey();
         }
         LearnedChanged?.Invoke(new Dictionary<string, InputMode>(), new Dictionary<string, int>());
         FixCountsChanged?.Invoke(new FixCounts([], []));
+        LearnedHereChanged?.Invoke([]);
     }
     /// <summary>Logs the screen around each conversion too (has typed text: tests only).</summary>
     public bool Verbose { get; set; }
@@ -165,6 +201,8 @@ public sealed class Typist : IDisposable
         {
             session.ContextLost();
             session.Learned.Clear();
+            learnedAll.Clear();
+            learnedHere.Clear();
         }
         jobs.Add(RefreshFront);
         Settle();
@@ -178,7 +216,7 @@ public sealed class Typist : IDisposable
         var target = KoreanIme.Front();
         var state = KoreanIme.IsKorean(target) ? KoreanIme.Read(target) : null;
         var field = FrontApp.FocusedField();
-        var place = $"{app.Program}{(app.Terminal || field.Terminal ? " 터미널" : "")}{(state is null ? " 입력기 모름" : "")}";
+        var place = $"{app.Program}{(app.Terminal || field.Terminal ? " 터미널" : "")}{(state is null ? " 입력기 모름" : "")}{(app.Excluded ? " 제외" : "")}";
         lock (gate)
         {
             // Another window, or another field in it (Orca's chat box and its terminal are one
@@ -189,6 +227,9 @@ public sealed class Typist : IDisposable
             terminal = app.Terminal || field.Terminal;
             browser = app.Browser;
             password = field.Password;
+            excluded = app.Excluded;
+            var kindOfPlace = $"{app.Program}|{(terminal ? "terminal" : "text")}";
+            if (kindOfPlace != slot) { slot = kindOfPlace; ApplyLessons(); }
             mode = state is { } known ? known.Hangul ? InputMode.Korean : InputMode.English : null;
         }
         if (place != lastPlace) Log($"앞 {place}");
@@ -270,7 +311,7 @@ public sealed class Typist : IDisposable
             var shortcut = down.Overlaps([UsKeys.Control, UsKeys.LeftControl, UsKeys.RightControl, UsKeys.Alt, UsKeys.LeftAlt,
                                           UsKeys.RightAlt, UsKeys.LeftWindows, UsKeys.RightWindows]);
             var capsLock = (Native.GetKeyState(UsKeys.CapsLock) & 1) != 0;
-            if (Paused || password || shortcut || capsLock)
+            if (Paused || password || excluded || shortcut || capsLock)
             {
                 session.ContextLost();
                 return false;
@@ -389,14 +430,36 @@ public sealed class Typist : IDisposable
     private void CarryOut(TypingSession.Effects effects)
     {
         // One entry per word: a lesson of one kind takes the other's place.
-        foreach (var keys in effects.Forgotten) { session.Learned.Remove(keys); session.LearnedMixed.Remove(keys); }
-        foreach (var (keys, meant) in effects.Learned) { session.Learned[keys] = meant; session.LearnedMixed.Remove(keys); }
-        foreach (var (keys, head) in effects.LearnedMixed) { session.LearnedMixed[keys] = head; session.Learned.Remove(keys); }
+        var hereChanged = false;
+        foreach (var keys in effects.Forgotten)
+        {
+            learnedAll.Remove(keys); session.LearnedMixed.Remove(keys);
+            foreach (var local in learnedHere.Values) hereChanged |= local.Remove(keys);
+        }
+        foreach (var (keys, meant) in effects.Learned)
+        {
+            session.LearnedMixed.Remove(keys);
+            if (session.LearnsOnlyHere(keys, meant))
+            {
+                if (!learnedHere.TryGetValue(slot, out var local)) learnedHere[slot] = local = new(StringComparer.Ordinal);
+                local[keys] = meant;
+                hereChanged = true;
+            }
+            else learnedAll[keys] = meant;
+        }
+        foreach (var (keys, head) in effects.LearnedMixed) { session.LearnedMixed[keys] = head; learnedAll.Remove(keys); }
         if (effects.Forgotten.Count > 0 || effects.Learned.Count > 0 || effects.LearnedMixed.Count > 0)
         {
-            var copy = new Dictionary<string, InputMode>(session.Learned);
+            ApplyLessons();
+            var copy = new Dictionary<string, InputMode>(learnedAll);
             var mixed = new Dictionary<string, int>(session.LearnedMixed);
             jobs.Add(() => LearnedChanged?.Invoke(copy, mixed));
+        }
+        if (hereChanged)
+        {
+            var copy = learnedHere.Where(p => p.Value.Count > 0)
+                .ToDictionary(p => p.Key, p => new Dictionary<string, InputMode>(p.Value));
+            jobs.Add(() => LearnedHereChanged?.Invoke(copy));
         }
         if (CountsKey() is var counts && counts != lastCounts)
         {

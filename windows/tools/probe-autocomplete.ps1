@@ -11,6 +11,9 @@ public static class W {
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static string Title() { var s = new StringBuilder(512); GetWindowText(GetForegroundWindow(), s, 512); return s.ToString(); }
   public static int Hangul() { return (int)SendMessage(ImmGetDefaultIMEWnd(GetForegroundWindow()), 0x283, (IntPtr)5, IntPtr.Zero); }
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  // An Alt press tagged as keyboard-itda's own (KBIT): Windows lets the foreground move after input, and the app ignores it.
+  public static void Bring(IntPtr h) { if (SetForegroundWindow(h) && GetForegroundWindow() == h) return; keybd_event(0x12, 0, 0, (UIntPtr)0x4B424954); keybd_event(0x12, 0, 2, (UIntPtr)0x4B424954); SetForegroundWindow(h); }
   public static void Key(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); keybd_event(vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(90); }
 }
 "@
@@ -23,17 +26,27 @@ $page = Join-Path $temp 'kbitda-autocomplete.html'
 <input id=f autofocus style="width:90%;font-size:20px">
 <script>
 const f = document.getElementById('f');
+let made = 0;
 f.addEventListener('compositionend', () => setTimeout(() => {
   if (f.value.endsWith('hub.com')) return;
+  made++;
   const at = f.value.length; f.value += 'hub.com'; f.setSelectionRange(at, f.value.length);
 }, 0));
-setInterval(() => { document.title = 'kbitda|' + f.value + '|'; }, 100);
+setInterval(() => { document.title = 'kbitda|' + f.value + '|suggested ' + made; }, 100);
 </script>
 '@ | Set-Content -Encoding utf8 $page
 $results = @()
-foreach ($run in 1..3) {
+foreach ($run in 1..2) {
   Start-Process 'C:\Program Files\Google\Chrome\Application\chrome.exe' "--user-data-dir=`"$temp\kbitda-chrome`" --no-first-run --no-default-browser-check --new-window `"$page`""
   Start-Sleep 3
+  # A task cannot take the foreground by starting a window: ask the shell to bring the page forward.
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($try in 1..10) {
+    if (([W]::Title()).StartsWith('kbitda|')) { break }
+    $page = Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'kbitda|*' } | Select-Object -First 1
+    if ($page) { [W]::Bring($page.MainWindowHandle) } else { [void]$shell.AppActivate('kbitda|') }
+    Start-Sleep 0.5
+  }
   if (-not ([W]::Title()).StartsWith('kbitda|')) { $results += "front is not the page: $([W]::Title())"; break }
   if (([W]::Hangul()) -eq 0) { [W]::Key(0x15) }
   $results += "hangul=$([W]::Hangul())"

@@ -75,6 +75,10 @@ internal static partial class Native
         public int ptX, ptY;
     }
 
+    /// <summary>3 (QUNS_RUNNING_D3D_FULL_SCREEN): a full-screen Direct3D program, a game, is in front.</summary>
+    [LibraryImport("shell32.dll")]
+    public static partial int SHQueryUserNotificationState(out int state);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     public static unsafe partial nint SetWindowsHookExW(int idHook, delegate* unmanaged<int, nint, nint, nint> lpfn, nint hmod, uint dwThreadId);
 
