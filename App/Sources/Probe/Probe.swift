@@ -79,6 +79,14 @@ enum Probe {
         // Each case its own keys: the switch learns, and a learned word converts by itself.
         Case(name: "되돌아가 스위치 = 그 단어만", startIn: .english, typed: "the tk ◀", expected: "the 사 ",
              expectedSource: .korean, thenType: "", expectedAfter: "the 사 "),
+        // The person's own (2026-10-29 ㅣlogitech, 2026-11-16 /ㅣlogin in Claude Code): a word
+        // starting with ㅣ, switched in Ghostty, kept its first ㅣ. A bare prompt first.
+        Case(name: "한글 상태 /login 스위치", startIn: .korean, typed: "/login", expected: "/login",
+             expectedSource: .english, thenType: "", expectedAfter: "/login", terminalOnly: true),
+        Case(name: "한글 상태 /l 지우고 login 스위치", startIn: .korean, typed: "/l⌫login", expected: "/login",
+             expectedSource: .english, thenType: "", expectedAfter: "/login", terminalOnly: true),
+        Case(name: "한글 상태 logitech 치는 중", startIn: .korean, typed: "logitech", expected: "logitech",
+             expectedSource: .english, thenType: "", expectedAfter: "logitech", pressSwitch: false, terminalOnly: true),
         Case(name: "터미널 짧은 명령어", startIn: .korean, typed: "cd ", expected: "cd ",
              expectedSource: .english, thenType: "x", expectedAfter: "cd x", pressSwitch: false, terminalOnly: true),
         Case(name: "자동 직후 스위치 = 되돌리기", startIn: .english, typed: "rkskek ", expected: "rkskek ",
