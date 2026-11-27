@@ -158,21 +158,47 @@ final class AppModel: ObservableObject {
     private var serviceWatch = CursorServiceWatch()
 
     /// Every 30 s, the service drawing macOS's 한/A label: averaging 10% CPU or more over
-    /// that time it is stuck (idle it uses 0–1%), and it is restarted at once, unasked. It holds
-    /// nothing; macOS starts a fresh one when it next needs it.
+    /// that time, or holding more than 300 MB, it is stuck (idle it uses 0–1% and about
+    /// 30 MB; stuck it was seen at 100% and 3.2 GB), and it is restarted at once, unasked. It
+    /// holds nothing; macOS starts a fresh one when it next needs it.
+    /// The same tick tidies keyboard-itda's own memory once typing has paused.
     private func watchCursorService() {
         serviceWatchTimer?.invalidate()
         _ = serviceWatch.sample()
         serviceWatchTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                for load in self.serviceWatch.sample() where load.percent >= 10 {
+                for load in self.serviceWatch.sample() where load.percent >= 10 || load.megabytes > 300 {
                     kill(load.pid, SIGKILL)
-                    self.log.notice("CursorUIViewService at \(Int(load.percent), privacy: .public)% CPU for 30 s; restarted")
-                    DevTypingLog.write("macOS 표시 프로그램 재시작", ["cpu": Int(load.percent)])
+                    self.log.notice("CursorUIViewService at \(Int(load.percent), privacy: .public)% CPU, \(Int(load.megabytes), privacy: .public) MB; restarted")
+                    DevTypingLog.write("macOS 표시 프로그램 재시작", ["cpu": Int(load.percent), "mb": Int(load.megabytes)])
                 }
+                self.tidyMemory()
             }
         }
+    }
+
+    /// When the last key was pressed (uptime).
+    private var lastKeyAt = ProcessInfo.processInfo.systemUptime
+    /// Whether memory was tidied since then.
+    private var tidiedSinceKey = false
+
+    /// A minute after the last key, memory freed while typing (screen text read for labels
+    /// and checks, finished conversions) is handed back to the system instead of being kept
+    /// for reuse; once per pause. The word lists stay, as typing needs them at once.
+    private func tidyMemory() {
+        guard !tidiedSinceKey, ProcessInfo.processInfo.systemUptime - lastKeyAt >= 60 else { return }
+        tidiedSinceKey = true
+        let before = Self.ownMegabytes()
+        malloc_zone_pressure_relief(nil, 0)
+        let after = Self.ownMegabytes()
+        DevTypingLog.write("메모리 정리", ["before": Int(before), "after": Int(after)])
+        // Far above the usual 110–190 MB: something is held that should not be. Noted for a look.
+        if after > 400 { log.notice("memory \(Int(after), privacy: .public) MB after tidying") }
+    }
+
+    private static func ownMegabytes() -> Double {
+        CursorServiceWatch.usage(getpid()).map { Double($0.memory) / 1_048_576 } ?? 0
     }
 
     /// The key that ended a word waits until the word is fixed (`defaults write
@@ -349,6 +375,8 @@ final class AppModel: ObservableObject {
 
     /// From the tap, for every key: whether it and the keys after it wait for a replacement.
     private func keyPressed(_ key: TypingSession.Key) -> KeyMonitor.KeyOutcome {
+        lastKeyAt = ProcessInfo.processInfo.systemUptime
+        tidiedSinceKey = false
         // A panel that takes keys without becoming the active app (Raycast, Spotlight) sends
         // no activation: the keys going elsewhere start over as a new app would.
         let keyApp = ScreenText.keyAppID

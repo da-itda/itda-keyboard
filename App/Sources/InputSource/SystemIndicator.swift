@@ -44,20 +44,22 @@ struct CursorServiceWatch {
     private var lastCPU: [pid_t: UInt64] = [:]
     private var lastAt: UInt64 = 0
 
-    /// Each such process's average CPU share since the last call, in percent; empty the
-    /// first time. Every process of that name, not the first found: a second one stuck
-    /// beside a quiet one would go unseen.
-    mutating func sample() -> [(pid: pid_t, percent: Double)] {
+    /// Each such process's average CPU share since the last call, in percent (0 the first
+    /// time), and its memory in MB. Every process of that name, not the first found: a
+    /// second one stuck beside a quiet one would go unseen.
+    mutating func sample() -> [(pid: pid_t, percent: Double, megabytes: Double)] {
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        var current: [pid_t: UInt64] = [:]
+        var current: [pid_t: (cpu: UInt64, memory: UInt64)] = [:]
         for pid in Self.findServices() {
-            if let cpu = Self.cpuNanoseconds(pid) { current[pid] = cpu }
+            if let usage = Self.usage(pid) { current[pid] = usage }
         }
-        defer { lastCPU = current; lastAt = now }
-        guard lastAt != 0, now > lastAt else { return [] }
-        return current.compactMap { pid, cpu in
-            guard let before = lastCPU[pid], cpu >= before else { return nil }
-            return (pid, Double(cpu - before) / Double(now - lastAt) * 100)
+        defer { lastCPU = current.mapValues(\.cpu); lastAt = now }
+        return current.map { pid, usage in
+            var percent = 0.0
+            if lastAt != 0, now > lastAt, let before = lastCPU[pid], usage.cpu >= before {
+                percent = Double(usage.cpu - before) / Double(now - lastAt) * 100
+            }
+            return (pid, percent, Double(usage.memory) / 1_048_576)
         }
     }
 
@@ -72,7 +74,9 @@ struct CursorServiceWatch {
         }
     }
 
-    private static func cpuNanoseconds(_ pid: pid_t) -> UInt64? {
+    /// CPU time in nanoseconds and memory (physical footprint, as Activity Monitor shows)
+    /// in bytes.
+    static func usage(_ pid: pid_t) -> (cpu: UInt64, memory: UInt64)? {
         var info = rusage_info_v2()
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
@@ -80,6 +84,7 @@ struct CursorServiceWatch {
         guard result == 0 else { return nil }
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
-        return (info.ri_user_time + info.ri_system_time) * UInt64(timebase.numer) / UInt64(timebase.denom)
+        return ((info.ri_user_time + info.ri_system_time) * UInt64(timebase.numer) / UInt64(timebase.denom),
+                info.ri_phys_footprint)
     }
 }

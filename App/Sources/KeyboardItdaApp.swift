@@ -67,6 +67,54 @@ enum Entry {
             }
             return
         }
+        if CommandLine.arguments.contains("--probe-label-cost") {
+            // keyboard-itda --probe-label-cost [n] [pool]: the label's caret lookup n times on a
+            // queue like the label's, reading only (no key is typed); memory before and after.
+            let args = CommandLine.arguments
+            let n = args.firstIndex(of: "--probe-label-cost").flatMap { args.count > $0 + 1 ? Int(args[$0 + 1]) : nil } ?? 300
+            let pool = args.contains("pool")
+            func footprint() -> Double {
+                var info = task_vm_info_data_t()
+                var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+                _ = withUnsafeMutablePointer(to: &info) {
+                    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+                }
+                return Double(info.phys_footprint) / 1_048_576
+            }
+            if args.contains("panel") {
+                MainActor.assumeIsolated {
+                    let label = PreviewPanel()
+                    let caret = CGRect(x: 300, y: 300, width: 0, height: 16)
+                    label.stress(50, caret: caret)  // the first shows set things up
+                    let start = footprint(), began = Date()
+                    label.stress(n, caret: caret)
+                    let mid = footprint()
+                    RunLoop.current.run(until: Date().addingTimeInterval(3))
+                    let rested = footprint()
+                    malloc_zone_pressure_relief(nil, 0)
+                    print(String(format: "말풍선 %d번: %.2fms/번, 메모리 %.1f → %.1f MB (3초 뒤 %.1f, 정리 뒤 %.1f)",
+                                 n, (Date().timeIntervalSince(began) - 3) * 1000 / Double(n), start, mid, rested, footprint()))
+                }
+                return
+            }
+            let terminal = ScreenText.frontmostIsTerminal
+            let queue = pool ? DispatchQueue(label: "cost", autoreleaseFrequency: .workItem) : DispatchQueue(label: "cost")
+            let start = footprint(), began = Date()
+            let group = DispatchGroup()
+            for _ in 0..<n {
+                queue.async(group: group) {
+                    _ = terminal ? ScreenText.terminalCaret(before: "키보드잇다 말풍선 시험 xq", pendingColumns: 0)
+                        : ScreenText.caretLookup().caret
+                }
+            }
+            group.wait()
+            let mid = footprint()
+            Thread.sleep(forTimeInterval: 2)
+            print(String(format: "%@ %@ %d번: %.1fms/번, 메모리 %.1f → %.1f MB (2초 뒤 %.1f)",
+                         ScreenText.keyAppID ?? "?", terminal ? "터미널" : "글칸", n,
+                         Date().timeIntervalSince(began - 2) * 1000 / Double(n) - 2000 / Double(n), start, mid, footprint()))
+            return
+        }
         if CommandLine.arguments.contains("--probe-caret") {
             let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
             print("\(app) caret \(ScreenText.caretRect().map { "\($0)" } ?? "없음") window \(ScreenText.focusedWindowFrame().map { "\($0)" } ?? "없음")")

@@ -1,5 +1,6 @@
 import AppKit
 import KeyboardItdaEngine
+import os
 
 /// A small label by the caret. While a word is typed it shows what the word will become at
 /// the next space (치명ㄷ typed for `claude` shows "A claude"); when the caret is taken back
@@ -13,9 +14,16 @@ final class PreviewPanel {
     private let hint = NSTextField(labelWithString: "")
     /// Caret lookups run here: an app may take up to the Accessibility timeout to answer,
     /// and the tap must not wait for that.
-    private let lookup = DispatchQueue(label: "com.keyboarditda.mac.preview", qos: .userInteractive)
+    /// Each lookup lets go of the screen text it read as soon as it is done.
+    private let lookup = DispatchQueue(label: "com.keyboarditda.mac.preview", qos: .userInteractive,
+                                       autoreleaseFrequency: .workItem)
     /// Bumped on every change, so a late lookup does not bring back an old word.
-    private var generation = 0
+    private var generation = 0 {
+        didSet { let now = generation; latest.withLock { $0 = now } }
+    }
+    /// `generation`, readable on the lookup queue: a lookup that keys typed since have made
+    /// stale is skipped rather than read (in a terminal that is the whole screen's text).
+    private let latest = OSAllocatedUnfairLock(initialState: 0)
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 80, height: 24),
@@ -69,7 +77,8 @@ final class PreviewPanel {
         let retries: [Double]
         if case .terminal = anchor { retries = [0, 0.15, 0.4, 0.9] } else { retries = [0] }
         func attempt(_ index: Int) {
-            lookup.async { [weak self] in
+            lookup.async { [weak self, latest] in
+                guard latest.withLock({ $0 }) == mine else { return }
                 let found: (caret: CGRect?, note: String) = switch anchor {
                 case .caret: ScreenText.caretLookup()
                 case let .terminal(before, after, pending):
@@ -100,6 +109,23 @@ final class PreviewPanel {
     }
 
     #if DEBUG
+    /// Shows and hides the label `n` times, unseen (fully transparent), for
+    /// `--probe-label-cost`: what showing it costs in memory.
+    func stress(_ n: Int, caret: CGRect) {
+        panel.alphaValue = 0
+        defer { hide(); panel.alphaValue = 1 }
+        let words = ["안녕하세요", "github", "그대로", "claude", "키보드잇다"]
+        for i in 0..<n {
+            autoreleasepool {
+                hint.stringValue = i % 2 == 0 ? "그대로 치세요" : "⌘"
+                hint.isHidden = false
+                place(words[i % words.count] + String(i % 7), i % 2 == 0 ? .korean : .english, caret: caret)
+                RunLoop.current.run(until: Date())
+                if i % 5 == 4 { panel.orderOut(nil) }
+            }
+        }
+    }
+
     /// The label as it would show, for `--render-menu`.
     func snapshot(_ text: String, _ target: InputMode, hint hintText: String, keepTyping: Bool) -> Data? {
         hint.stringValue = hintText
