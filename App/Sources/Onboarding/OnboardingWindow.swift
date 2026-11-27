@@ -90,7 +90,7 @@ struct OnboardingView: View {
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("잘못된 입력 상태로 친 글자를 바로잡습니다").font(.title3.bold())
-            Text("한글 상태로 영어를, 영문 상태로 한글을 쳐도 띄어쓰기를 누르면 맞는 언어로 바꾸고 입력 소스도 바꿔 둡니다. 확실하면 치는 중에 바로 바꿉니다.")
+            Text("한/영 키를 누를 필요가 없습니다. 한글 상태로 영어를, 영문 상태로 한글을 쳐도 멈추지 말고 그대로 치세요. 띄어쓰기를 누르면 맞는 언어로 바꾸고 입력 소스도 바꿔 둡니다. 확실하면 치는 중에 바로 바꿉니다.")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Example(typed: "dkssudgktpdy", fixed: "안녕하세요")
@@ -150,7 +150,7 @@ struct OnboardingView: View {
     private var usage: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("이렇게 씁니다").font(.title3.bold())
-            Tip(icon: "text.cursor", title: "평소처럼 치기", text: "잘못 친 단어는 띄어쓰기에서, 확실하면 치는 중에 바뀝니다.")
+            Tip(icon: "text.cursor", title: "한/영 키 없이 그대로 치기", text: "잘못된 상태로 쳐도 멈추지 마세요. 커서 옆에 바뀔 단어와 \"그대로 치세요\"가 보이면 띄어쓰기에서 바뀝니다.")
             Tip(icon: "command", title: "오른쪽 ⌘ 한 번", text: "놓친 단어를 바꾸고, 방금 바뀐 단어는 되돌립니다. 고친 단어는 기억합니다.")
             Tip(icon: "keyboard", title: "메뉴 막대의 키보드 아이콘", text: "자동 변환·말풍선을 켜고 끄고, 일시정지(⌃⌥⌘P)합니다.")
         }

@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardItdaEngine
 import SwiftUI
 
 @main
@@ -40,6 +41,13 @@ enum Entry {
                         guard let png = rep.representation(using: .png, properties: [:]) else { continue }
                         try? png.write(to: folder.appendingPathComponent("menu-\(state)\(dark ? "-dark" : "").png"))
                     }
+                }
+                let label = PreviewPanel()
+                for (name, text, target, hint, keep) in [("keep-typing", "안녕하세요", KeyboardItdaEngine.InputMode.korean, "그대로 치세요", true),
+                                                         ("keep-typing-en", "github", .english, "그대로 치세요", true),
+                                                         ("unsure", "안녕", .korean, "⌘", false)] {
+                    try? label.snapshot(text, target, hint: hint, keepTyping: keep)?
+                        .write(to: folder.appendingPathComponent("label-\(name).png"))
                 }
                 AppModel.shared.showcase("normal")
                 SettingsWindow.renderTabs(model: AppModel.shared, to: folder)

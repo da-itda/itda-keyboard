@@ -55,8 +55,12 @@ final class PreviewPanel {
         panel.contentView = background
     }
 
-    func show(_ label: TypingSession.Label) {
-        let text = label.text, target = label.target, hintText = label.hint, anchor = label.anchor
+    /// - Parameter reassure: a word about to be fixed also says to keep typing.
+    func show(_ label: TypingSession.Label, reassure: Bool = false) {
+        let text = label.text, target = label.target, anchor = label.anchor
+        // A label with no key to press is a word the space (or the next keys) will fix.
+        let keepTyping = reassure && label.hint.isEmpty
+        let hintText = keepTyping ? "그대로 치세요" : label.hint
         generation += 1
         let mine = generation
         // Ghostty reports its text up to a second after drawing it: look again a few times.
@@ -82,9 +86,10 @@ final class PreviewPanel {
                     }
                     self.hint.stringValue = hintText
                     self.hint.isHidden = hintText.isEmpty
+                    self.hint.textColor = keepTyping ? .secondaryLabelColor : .tertiaryLabelColor
                     let frame = self.place(text, target, caret: found.caret)
                     DevTypingLog.write("말풍선 위치", [
-                        "label": text, "kind": hintText.isEmpty ? "미리보기" : "되돌아가",
+                        "label": text, "kind": keepTyping ? "미리보기·그대로" : label.hint.isEmpty ? "미리보기" : "⌘",
                         "source": found.note, "caret": found.caret.map { "\($0.integral)" } ?? "-",
                         "shownAt": frame.map { "\($0.integral)" } ?? "안 띄움",
                     ])
@@ -93,6 +98,23 @@ final class PreviewPanel {
         }
         attempt(0)
     }
+
+    #if DEBUG
+    /// The label as it would show, for `--render-menu`.
+    func snapshot(_ text: String, _ target: InputMode, hint hintText: String, keepTyping: Bool) -> Data? {
+        hint.stringValue = hintText
+        hint.isHidden = hintText.isEmpty
+        hint.textColor = keepTyping ? .secondaryLabelColor : .tertiaryLabelColor
+        badge.stringValue = target == .korean ? "한" : "A"
+        word.stringValue = text
+        let view = panel.contentView!
+        view.frame = NSRect(origin: .zero, size: view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+    #endif
 
     func hide() {
         generation += 1

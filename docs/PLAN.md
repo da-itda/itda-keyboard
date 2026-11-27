@@ -255,6 +255,7 @@
   - 학습이 사라지던 것: 앱을 켤 때마다 "스위치가 지금 가르치지 않을 단어" 정리가 사용자가 가르친 db·sns·dns·do를 지움(11-18, 11-26). 빌드 55부터 그런 단어는 두 번째 고침에 배우므로 정리는 한 글자·조사 붙은 통째 단어만. 2키 이하·반대 언어에서 흔한 단어(db=유: 카카오톡에서는 "롱 에즈 유"의 you)는 가르친 입력칸 종류에서만 학습(`learned-here.json`, `learnsOnlyHere`). db는 Ghostty 터미널·Sublime에, sns·dns는 다시 넣음(백업 learned.before-build57.json)
   - 테스트 Mac 120·윈도우 52. Mac 빌드 57
 - [x] 윈도우판 제외 앱·가르친 곳 학습(2026-11-26): 원격·가상 머신(mstsc, vmconnect, VirtualBox, VMware, AnyDesk, TeamViewer, RustDesk, Parsec)과 게임은 키를 건드리지 않음. 게임은 설치 폴더(steamapps, Epic, Battle.net, World of Warcraft, Riot, XboxGames, 넥슨·엔씨 등)나 전체 화면 Direct3D(`SHQueryUserNotificationState`=3)로 앎 — 윈도우 앱은 분류를 밝히지 않음. 2키 이하·반대 언어에서 흔한 단어는 프로그램|종류(터미널/글칸)별로 학습(`learned-here.json`). 빌드·테스트 52, PC 배포
+- [x] **사용 의견 "게시해도 될 정도, 다만 사용자는 계속 쳐야 하나 싶을 것"(2026-11-27)**: 처음 쓰는 사람은 ㅗ디ㅣㅐ가 보이면 멈추고 한/영을 누름. → 띄어쓰기에서(또는 치는 중에) 바뀔 단어의 말풍선에 "그대로 치세요"를 붙임(`한 안녕하세요 그대로 치세요`). 키보드잇다가 스스로 고친 단어가 50개가 될 때까지만, 그 뒤엔 단어만(`reassuredWords`). 확실하지 않은 말풍선(⌘)은 그대로. 첫 설정 화면도 "한/영 키를 누를 필요가 없습니다 … 멈추지 말고 그대로 치세요". 윈도우판은 말풍선 화면이 아직 없어 해당 없음. Mac 빌드 58
 - [ ] 사용자 테스트 2차 (`docs/testing.md`)
 
 검토 사항 (M3):

@@ -405,8 +405,16 @@ final class AppModel: ObservableObject {
             guard !isPaused, !inExcludedApp,
                   let label = session.preview(screen: inputSources.currentMode, inTerminal: ScreenText.frontmostIsTerminal)
             else { return preview.hide() }
-            preview.show(label)
+            preview.show(label, reassure: reassuredWords < Self.reassureFor)
         }
+    }
+
+    /// Words fixed without the person's switch so far. Until there are this many, a label
+    /// for a word about to be fixed also says to keep typing: someone new sees ㅗ디ㅣㅐ
+    /// appear and would otherwise stop to press 한/영.
+    private static let reassureFor = 50
+    private var reassuredWords = UserDefaults.standard.integer(forKey: "reassuredWords") {
+        didSet { UserDefaults.standard.set(reassuredWords, forKey: "reassuredWords") }
     }
 
     /// The caret moved; once it rests, the word before it in the other language.
@@ -543,6 +551,9 @@ final class AppModel: ObservableObject {
                               done: { [weak self] record, carried in
                                   guard let self else { return }
                                   self.lastRecord = record
+                                  if holds, record.result == .done, self.reassuredWords < Self.reassureFor {
+                                      self.reassuredWords += 1
+                                  }
                                   if let (_, plan) = carried {
                                       let from = plan.expectedOnScreen.trimmingCharacters(in: .whitespaces)
                                       let to = plan.insert.trimmingCharacters(in: .whitespaces)
