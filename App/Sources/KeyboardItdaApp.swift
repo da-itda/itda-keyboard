@@ -67,6 +67,30 @@ enum Entry {
             }
             return
         }
+        if CommandLine.arguments.contains("--probe-source-once") {
+            // Switches the source once by the app's port, then by the system, reading back
+            // each time, and puts it back. No key is typed.
+            MainActor.assumeIsolated {
+                let sources = InputSources()
+                @MainActor func now() -> String { InputSources.currentID()?.split(separator: ".").last.map(String.init) ?? "?" }
+                let start = sources.currentMode ?? .english
+                let other: KeyboardItdaEngine.InputMode = start == .korean ? .english : .korean
+                print("키 받는 앱 pid \(FocusedAppSwitch.keyFocusPID() ?? -1) (\(ScreenText.keyAppID ?? "?")), 처음 \(now())")
+                let viaApp = sources.select(other)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                print("앱에 요청: 답 \(viaApp), 시스템 \(now())")
+                sources.select(start)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                let viaTIS = sources.select(other, viaFocusedApp: false)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                print("시스템에 요청: 답 \(viaTIS), 시스템 \(now())")
+                sources.select(start)
+                sources.select(start, viaFocusedApp: false)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                print("되돌림: \(now())")
+            }
+            return
+        }
         if CommandLine.arguments.contains("--probe-label-cost") {
             // keyboard-itda --probe-label-cost [n] [pool]: the label's caret lookup n times on a
             // queue like the label's, reading only (no key is typed); memory before and after.

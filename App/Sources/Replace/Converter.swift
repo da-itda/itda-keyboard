@@ -209,12 +209,22 @@ final class Converter {
     }
 
     /// The focused app now and then takes the TSM request without switching (probe
-    /// 2026-10-27: 2 of 6 switch cases in a row, the next key typed English). Ask again.
+    /// 2026-10-27: 2 of 6 switch cases in a row, the next key typed English). Ask again,
+    /// this time of the system as well: Codex (2026-11-30) answered every request as done
+    /// while the system's source stayed English, so the next word was read as English and
+    /// fixed a second time, eating the text before it.
     private func confirmSource(_ mode: InputMode) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [self] in
             guard let current = inputSources.currentMode, current != mode else { return }
             log.notice("input source did not follow; asking again")
             inputSources.select(mode)
+            if inputSources.currentMode != mode { inputSources.select(mode, viaFocusedApp: false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
+                DevTypingLog.write("입력 소스 안 따라옴", [
+                    "want": mode == .korean ? "한" : "영",
+                    "now": inputSources.currentMode.map { $0 == .korean ? "한" : "영" } ?? "?",
+                ])
+            }
         }
     }
 

@@ -20,7 +20,7 @@ EXECUTABLE = "keyboard-itda"
 # off it, so it never changes with the display name or the version.
 BUNDLE_ID = "com.keyboarditda.mac"
 VERSION = "0.1.0"
-BUILD = "59"
+BUILD = "60"
 
 
 def developer_id_identity():
