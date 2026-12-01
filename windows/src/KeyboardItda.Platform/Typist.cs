@@ -619,6 +619,18 @@ public sealed class Typist : IDisposable
         Finish(choice, "완료");
     }
 
+    /// <summary>
+    /// Puts the key hook up again if Windows has dropped it (or <paramref name="always"/>, after
+    /// the computer wakes); true when it did. Called every half minute by the app.
+    /// </summary>
+    public bool CheckHook(bool always = false)
+    {
+        if (!always && !KeyboardHook.LooksDropped()) return false;
+        hook.Reinstall();
+        Log(hook.Installed ? "키 가로채기 다시 걺" : "키 가로채기 다시 걸기 실패");
+        return true;
+    }
+
     public void Dispose()
     {
         hook.Dispose();

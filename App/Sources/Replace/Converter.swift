@@ -153,9 +153,14 @@ final class Converter {
                 DevTypingLog.write("지우기 전", ["selected": selected ?? -1, "nothingAfter": nothingAfter,
                                               "startsField": startsField, "delete": clearsSelection])
             }
+            // Korean typed where the screen cannot be read (Codex, Claude, other Electron
+            // apps): the switch commits the syllable being composed, but late, and a Backspace
+            // that comes first takes only its vowel, so the word's first letter stayed (ㅣlogin,
+            // reported 10+ times a day, 2026-12-01). Given longer to commit, Backspaces spaced.
+            let unreadableKorean = screen == .korean && check == .unsupported
             let replace = { [self] (commitWaited: Double) in
                 if clearsSelection { EventPoster.forwardDelete() }
-                EventPoster.backspaces(plan.deleteCount, paced: untrusted)
+                EventPoster.backspaces(plan.deleteCount, paced: untrusted || unreadableKorean)
                 EventPoster.text(plan.insert, paced: untrusted)
                 // The app is in English now, whichever mode the word was typed in, unless it
                 // stayed Korean throughout.
@@ -198,7 +203,7 @@ final class Converter {
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
             } else if screen == .korean {
                 switchSource(to: .english, from: .korean)
-                let wait = commitWaitMs
+                let wait = unreadableKorean ? max(commitWaitMs, 80) : commitWaitMs
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { replace(wait) }
             } else {
                 replace(0)

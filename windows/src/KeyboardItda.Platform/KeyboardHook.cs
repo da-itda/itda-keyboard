@@ -28,8 +28,10 @@ public sealed class KeyboardHook : IDisposable
     private static KeyboardHook? current;
 
     private readonly KeyHandler handler;
-    private readonly Thread thread;
+    private Thread thread;
     private readonly ManualResetEventSlim started = new();
+    /// <summary>When either hook last heard anything (32-bit tick, as <see cref="Native.GetLastInputInfo"/> gives).</summary>
+    private static uint lastHeard = (uint)Environment.TickCount;
     private uint threadId;
     private nint hook;
     private nint mouseHook;
@@ -39,8 +41,41 @@ public sealed class KeyboardHook : IDisposable
     private KeyboardHook(KeyHandler handler)
     {
         this.handler = handler;
-        thread = new Thread(Run) { IsBackground = true, Name = "KeyboardHook", Priority = ThreadPriority.Highest };
+        thread = NewThread();
     }
+
+    private Thread NewThread() => new(Run) { IsBackground = true, Name = "KeyboardHook", Priority = ThreadPriority.Highest };
+
+    /// <summary>
+    /// Whether Windows has dropped the hooks: it does so without a word when a callback answers
+    /// late (LowLevelHooksTimeout), and keys then go by unseen until the app is restarted, which
+    /// someone who never shuts the computer down may not do for weeks. Seen as input Windows
+    /// recorded more than two seconds after either hook last heard anything (mouse moves too).
+    /// </summary>
+    public static bool LooksDropped()
+    {
+        var info = new Native.LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<Native.LASTINPUTINFO>() };
+        if (!Native.GetLastInputInfo(ref info)) return false;
+        // Signed difference of two wrapping 32-bit ticks.
+        return (int)(info.dwTime - Volatile.Read(ref lastHeard)) > 2000;
+    }
+
+    /// <summary>Takes the hooks down and puts them up again, on a fresh thread.</summary>
+    public void Reinstall()
+    {
+        if (threadId != 0) Native.PostThreadMessageW(threadId, Native.WM_QUIT, 0, 0);
+        thread.Join(1000);
+        started.Reset();
+        hook = mouseHook = 0;
+        threadId = 0;
+        thread = NewThread();
+        thread.Start();
+        started.Wait(2000);
+        Volatile.Write(ref lastHeard, (uint)Environment.TickCount);
+    }
+
+    /// <summary>Whether the keyboard hook is up.</summary>
+    public bool Installed => hook != 0;
 
     public static KeyboardHook Start(KeyHandler handler)
     {
@@ -81,6 +116,7 @@ public sealed class KeyboardHook : IDisposable
     private static unsafe nint Callback(int code, nint wParam, nint lParam)
     {
         var self = current;
+        Volatile.Write(ref lastHeard, (uint)Environment.TickCount);
         if (code >= 0 && self is not null)
         {
             var data = (Native.KBDLLHOOKSTRUCT*)lParam;
@@ -98,6 +134,7 @@ public sealed class KeyboardHook : IDisposable
     [UnmanagedCallersOnly]
     private static nint MouseCallback(int code, nint wParam, nint lParam)
     {
+        Volatile.Write(ref lastHeard, (uint)Environment.TickCount);
         if (code >= 0 && current?.MouseDown is { } mouseDown
             && wParam is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
         {

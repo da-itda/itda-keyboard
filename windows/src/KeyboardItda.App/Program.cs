@@ -52,8 +52,10 @@ internal static class Program
         typist.LearnHere(Read<Dictionary<string, Dictionary<string, InputMode>>>(LearnedHereFile));
         typist.LearnedHereChanged += here => Write(LearnedHereFile, here);
         typist.FixCountsChanged += counts => Write(FixCountsFile, counts);
+        Rotate(LogFile);
         var log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
-        typist.Logged += line => { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };
+        var logLock = new object();
+        typist.Logged += line => { lock (logLock) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {line}"); };
         log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 시작");
 
         using var icon = new NotifyIcon { Icon = MakeIcon(paused: false), Visible = true, Text = "키보드잇다" };
@@ -107,10 +109,63 @@ internal static class Program
         Refresh();
         icon.ShowBalloonTip(3000, "키보드잇다", $"켜졌습니다. 잘못된 모드로 친 단어를 고쳐 줍니다. 스위치는 {(settings.Switch == SwitchKey.LeftAlt ? "왼쪽 Alt" : "오른쪽 Ctrl")}.", ToolTipIcon.None);
 
+        // Kept up for people who never shut the computer down: every half minute the key hook is
+        // put up again if Windows dropped it, memory is handed back once typing has paused for a
+        // minute, and the log is kept from growing without end.
+        var lastTrim = Environment.TickCount64;
+        using var upkeep = new System.Windows.Forms.Timer { Interval = 30_000 };
+        upkeep.Tick += (_, _) =>
+        {
+            typist.CheckHook();
+            // Once per pause: a minute without input, and not again until there has been some.
+            var idle = Upkeep.IdleMs();
+            if (idle >= 60_000 && Environment.TickCount64 - lastTrim > idle)
+            {
+                lastTrim = Environment.TickCount64;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: true);
+                Upkeep.TrimWorkingSet();
+            }
+            lock (logLock)
+            {
+                if (log.BaseStream.Length > MaxLogBytes)
+                {
+                    log.Dispose();
+                    Rotate(LogFile);
+                    log = new System.IO.StreamWriter(LogFile, append: true) { AutoFlush = true };
+                }
+            }
+        };
+        upkeep.Start();
+        // After sleep the hook is often gone without the input check seeing it yet.
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume) typist.CheckHook(always: true);
+        };
+
         Application.Run();
         icon.Visible = false;
-        log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 종료");
-        log.Dispose();
+        lock (logLock)
+        {
+            log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 종료");
+            log.Dispose();
+        }
+    }
+
+    /// <summary>The log is cut back past this (5 MB, about a month of typing).</summary>
+    private const long MaxLogBytes = 5 * 1024 * 1024;
+
+    /// <summary>A log past <see cref="MaxLogBytes"/> becomes log.old.txt (replacing the one before).</summary>
+    private static void Rotate(string path)
+    {
+        try
+        {
+            var file = new System.IO.FileInfo(path);
+            if (!file.Exists || file.Length <= MaxLogBytes) return;
+            var old = System.IO.Path.ChangeExtension(path, ".old.txt");
+            System.IO.File.Move(path, old, overwrite: true);
+        }
+        catch (System.IO.IOException) { /* a log must never stop the app */ }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>"잇" on a round mark: blue when on, grey when paused.</summary>
