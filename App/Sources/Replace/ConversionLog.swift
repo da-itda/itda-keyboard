@@ -45,6 +45,19 @@ enum ConversionLog {
     /// v4: adds the kind column (automatic conversion arrived).
     static let file = folder.appendingPathComponent("conversions-v4.tsv")
 
+    /// The conversion and decision logs, written for everyone, are kept from growing without
+    /// end for people who never restart: past 5 MB (months of typing) each becomes
+    /// `<name>.old.tsv`, replacing the one before.
+    static func trimLogs() {
+        for file in [file, DecisionLog.file] {
+            guard let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int,
+                  size > 5 * 1024 * 1024 else { continue }
+            let old = file.deletingPathExtension().appendingPathExtension("old.tsv")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: file, to: old)
+        }
+    }
+
     static func append(_ record: ConversionRecord) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

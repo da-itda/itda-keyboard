@@ -189,6 +189,7 @@ final class AppModel: ObservableObject {
     private func tidyMemory() {
         guard !tidiedSinceKey, ProcessInfo.processInfo.systemUptime - lastKeyAt >= 60 else { return }
         tidiedSinceKey = true
+        ConversionLog.trimLogs()
         let before = Self.ownMegabytes()
         malloc_zone_pressure_relief(nil, 0)
         let after = Self.ownMegabytes()
