@@ -24,7 +24,7 @@ public struct WordBuffer: Sendable {
     /// Offsets in `current` where Korean composition started over.
     public private(set) var breaks: [Int] = []
     /// A Korean syllable is being composed: Backspace takes its last jamo.
-    private var composing = false
+    public private(set) var composing = false
 
     public init() {}
 

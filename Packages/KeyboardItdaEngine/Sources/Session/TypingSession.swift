@@ -98,6 +98,13 @@ public struct TypingSession: Sendable {
         /// A key to press, shown faintly.
         public let hint: String
         public let anchor: Anchor
+
+        public init(text: String, target: InputMode, hint: String, anchor: Anchor) {
+            self.text = text
+            self.target = target
+            self.hint = hint
+            self.anchor = anchor
+        }
     }
 
     /// Why a word was or was not converted, for the decision log. The word itself is only
@@ -1259,6 +1266,22 @@ public struct TypingSession: Sendable {
                         after: line.afterCaret, pendingColumns: screen == .english ? 0 : 2)
             : .caret
         return Label(text: other, target: plan.target, hint: "⌘", anchor: anchor)
+    }
+
+    /// Where a label for the word being typed goes: in a terminal, after the line's text and
+    /// the word's composed part (the syllable being composed is drawn apart: two columns).
+    public func wordAnchor(screen: InputMode, inTerminal: Bool) -> Label.Anchor {
+        guard inTerminal else { return .caret }
+        let shown = Self.reading(buffer.current, screen)
+        let composing = screen == .korean && buffer.composing
+        return .terminal(before: line.beforeCaret + (composing ? String(shown.dropLast()) : shown),
+                         after: line.afterCaret, pendingColumns: composing ? 2 : 0)
+    }
+
+    /// Keys sent for the person to finish the word they were typing (Tab on a completion):
+    /// part of the word, with nothing decided on them.
+    public mutating func typedForPerson(_ letters: String, screen: InputMode) {
+        for letter in letters { buffer.type(letter, korean: screen == .korean) }
     }
 
     /// The caret has rested after moving: the word just before it, read in the other

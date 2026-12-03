@@ -128,6 +128,14 @@ private struct GeneralSettings: View {
                                                             horizontal: model.previewHorizontal))
                     .opacity(model.showsPreview ? 1 : 0.4)
             }
+            Section("한글 자동완성 (Tab)") {
+                Toggle("치는 한글 단어를 Tab으로 끝내기", isOn: $model.completesWords)
+                Toggle("내가 친 단어로 더 잘 맞히기", isOn: $model.completionLearns)
+                    .disabled(!model.completesWords)
+                Caption("세 번째 키부터 끝낼 단어가 확실하면 `있스` 옆에 `한 있습니다 ⇥`처럼 뜹니다. 그때 Tab을 누르면 끝까지 쳐 줍니다. 말풍선이 없으면 Tab은 원래대로 동작합니다. \"내가 친 단어\"를 켜면 친 한글 단어와 그 앞 단어를 이 Mac에만 저장해(\(model.myWordCount)개) 자주 쓰는 말을 먼저 맞힙니다.")
+                Button("내 단어 지우기") { model.clearMyWords() }
+                    .disabled(model.myWordCount == 0)
+            }
             Section("되돌아가 확인") {
                 Toggle("커서를 단어 뒤로 되돌리면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
                 Caption("화살표나 클릭으로 단어 바로 뒤에 커서를 두면 `ㅡㅇ약` 옆에 `A mddir ⌘`처럼 뜹니다. 맞으면 오른쪽 ⌘로 바꿉니다.")

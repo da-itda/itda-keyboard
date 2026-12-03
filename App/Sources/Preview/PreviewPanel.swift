@@ -24,6 +24,8 @@ final class PreviewPanel {
     /// `generation`, readable on the lookup queue: a lookup that keys typed since have made
     /// stale is skipped rather than read (in a terminal that is the whole screen's text).
     private let latest = OSAllocatedUnfairLock(initialState: 0)
+    /// The label on screen now, with its key; nil when none shows.
+    private(set) var showing: (text: String, hint: String)?
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 80, height: 24),
@@ -68,6 +70,7 @@ final class PreviewPanel {
         let text = label.text, target = label.target, anchor = label.anchor
         // A label with no key to press is a word the space (or the next keys) will fix.
         let keepTyping = reassure && label.hint.isEmpty
+        showing = nil
         let hintText = keepTyping ? "그대로 치세요" : label.hint
         generation += 1
         let mine = generation
@@ -97,8 +100,9 @@ final class PreviewPanel {
                     self.hint.isHidden = hintText.isEmpty
                     self.hint.textColor = keepTyping ? .secondaryLabelColor : .tertiaryLabelColor
                     let frame = self.place(text, target, caret: found.caret)
+                    self.showing = frame == nil ? nil : (text, label.hint)
                     DevTypingLog.write("말풍선 위치", [
-                        "label": text, "kind": keepTyping ? "미리보기·그대로" : label.hint.isEmpty ? "미리보기" : "⌘",
+                        "label": text, "kind": keepTyping ? "미리보기·그대로" : label.hint.isEmpty ? "미리보기" : label.hint == "⇥" ? "자동완성" : "⌘",
                         "source": found.note, "caret": found.caret.map { "\($0.integral)" } ?? "-",
                         "shownAt": frame.map { "\($0.integral)" } ?? "안 띄움",
                     ])
@@ -144,6 +148,7 @@ final class PreviewPanel {
 
     func hide() {
         generation += 1
+        showing = nil
         panel.orderOut(nil)
     }
 

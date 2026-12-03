@@ -146,6 +146,95 @@ final class AppModel: ObservableObject {
             session.earlySwitch = earlySwitch
         }
     }
+    /// Tab finishes the Korean word being typed when one word is likely enough, shown by the
+    /// caret first (`있스` → `있습니다 ⇥`).
+    @Published var completesWords = UserDefaults.standard.object(forKey: "completesWords") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(completesWords, forKey: "completesWords")
+            offer = nil
+        }
+    }
+    /// Completion learns from the person's own Korean words (MyWords, kept on this Mac).
+    /// Off unless they turn it on: it keeps what they type.
+    @Published var completionLearns = UserDefaults.standard.bool(forKey: "completionLearns") {
+        didSet {
+            UserDefaults.standard.set(completionLearns, forKey: "completionLearns")
+            if completionLearns { loadMyWords() } else { saveMyWords(); completer?.use(PersonalWords()) }
+        }
+    }
+    /// How many different words completion has learned, for Settings.
+    @Published private(set) var myWordCount = 0
+
+    /// Deletes the words completion learned.
+    func clearMyWords() {
+        completer?.forgetAll()
+        MyWords.delete()
+        myWordsChanged = false
+        myWordCount = 0
+    }
+
+    private var completer: Completer?
+    private var myWordsChanged = false
+    /// The Korean word finished last, for what tends to follow it.
+    private var previousWord: String?
+    /// The completion offered for the word being typed: its keys so far, the word, its keys.
+    private var offer: (typed: String, word: String, keys: String)?
+
+    private func loadMyWords() {
+        guard completionLearns, completer != nil else { return }
+        if let words = MyWords.load() {
+            completer?.use(words)
+            myWordCount = words.counts.count
+            return
+        }
+        // None kept yet: the development log, where there is one, gives a start.
+        Task.detached(priority: .utility) {
+            guard let words = MyWords.fromDevelopmentLog() else { return }
+            await MainActor.run {
+                let model = AppModel.shared
+                guard model.completionLearns, model.completer?.personal.counts.isEmpty == true else { return }
+                model.completer?.use(words)
+                model.myWordCount = words.counts.count
+                MyWords.save(words)
+                DevTypingLog.write("자동완성 내 단어 시작", ["words": words.counts.count])
+            }
+        }
+    }
+
+    private func saveMyWords() {
+        guard myWordsChanged, let completer else { return }
+        myWordsChanged = false
+        MyWords.save(completer.personal)
+    }
+
+    /// What Tab would finish the word being typed into; nil when nothing is likely enough.
+    private func completion() -> TypingSession.Label? {
+        offer = nil
+        guard completesWords, let completer, inputSources.currentMode == .korean else { return nil }
+        let buffer = session.buffer
+        guard buffer.koreanReading == TypingSession.reading(buffer.current, .korean),
+              let found = completer.complete(buffer.current, after: previousWord)
+        else { return nil }
+        offer = (buffer.current, found.word, found.keys)
+        return TypingSession.Label(text: found.word, target: .korean, hint: "⇥",
+                                   anchor: session.wordAnchor(screen: .korean, inTerminal: ScreenText.frontmostIsTerminal))
+    }
+
+    /// Tab on a completion that shows: the rest of the word's keys go to the input method as
+    /// if typed, and the Tab goes nowhere.
+    private func takeCompletion() -> Bool {
+        guard let offer, offer.typed == session.buffer.current, inputSources.currentMode == .korean,
+              preview.showing?.text == offer.word, preview.showing?.hint == "⇥"
+        else { return false }
+        let rest = String(offer.keys.dropFirst(offer.typed.count))
+        EventPoster.keys(rest)
+        session.typedForPerson(rest, screen: .korean)
+        self.offer = nil
+        preview.hide()
+        DevTypingLog.write("자동완성", ["typed": TypingSession.reading(offer.typed, .korean), "word": offer.word])
+        return true
+    }
+
     /// macOS's own 한/A label by the caret on every switch (SystemIndicator): off unless the
     /// person turns it on, since quick switches leave the service drawing it at 100% CPU.
     @Published var showsSystemIndicator = UserDefaults.standard.bool(forKey: "showsSystemIndicator") {
@@ -227,6 +316,7 @@ final class AppModel: ObservableObject {
         guard !tidiedSinceKey, ProcessInfo.processInfo.systemUptime - lastKeyAt >= 60 else { return }
         tidiedSinceKey = true
         ConversionLog.trimLogs()
+        saveMyWords()
         let before = Self.ownMegabytes()
         malloc_zone_pressure_relief(nil, 0)
         let after = Self.ownMegabytes()
@@ -368,6 +458,7 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        saveMyWords()
         inputSources.restoreStartup()
         SystemIndicator.restore()
     }
@@ -394,9 +485,12 @@ final class AppModel: ObservableObject {
             do {
                 let started = ProcessInfo.processInfo.systemUptime
                 let decider = try LanguagePack.load()
+                let completer = Completer(words: decider.koreanWords)
                 let seconds = ProcessInfo.processInfo.systemUptime - started
                 await MainActor.run {
                     AppModel.shared.session.decider = decider
+                    AppModel.shared.completer = completer
+                    AppModel.shared.loadMyWords()
                     AppModel.shared.applyAdaptation(save: false)
                     AppModel.shared.dropLearnedNotWorthKeeping()
                     AppModel.shared.readProgramNames()
@@ -425,7 +519,10 @@ final class AppModel: ObservableObject {
             preview.hide()
             refreshExcluded()
             refreshField()
+            previousWord = nil
         }
+        if key == .boundary("\t"), takeCompletion() { return .swallowed }
+        if key == .reset || key == .caretElsewhere { previousWord = nil }
         let terminal = ScreenText.frontmostIsTerminal
         // Tab ends the word in a terminal (fixed before the shell completes it); what the shell
         // then fills in is not known, so the line starts over once the Tab has gone out.
@@ -486,9 +583,13 @@ final class AppModel: ObservableObject {
         checkGeneration += 1
         lastGenerationBump = "키"
         DispatchQueue.main.async { [self] in
-            guard !isPaused, !inExcludedApp,
-                  let label = session.preview(screen: inputSources.currentMode, inTerminal: ScreenText.frontmostIsTerminal)
-            else { return preview.hide() }
+            guard !isPaused, !inExcludedApp else { return preview.hide() }
+            guard let label = session.preview(screen: inputSources.currentMode, inTerminal: ScreenText.frontmostIsTerminal)
+            else {
+                guard let offered = completion() else { return preview.hide() }
+                return preview.show(offered)
+            }
+            offer = nil
             preview.show(label, reassure: reassuredWords < Self.reassureFor)
         }
     }
@@ -580,6 +681,13 @@ final class AppModel: ObservableObject {
                                          "offsetKo": ((session.decider?.scoreOffsets[.korean] ?? 0) * 100).rounded() / 100])
         }
         if let note = effects.note {
+            let word = MyWords.cleaned(note.result)
+            if let word, completionLearns, completesWords, completer != nil {
+                completer?.learn(word, after: previousWord)
+                myWordsChanged = true
+                myWordCount = completer?.personal.counts.count ?? 0
+            }
+            previousWord = word
             DevTypingLog.write("단어", [
                 "screen": note.screen == .korean ? "한" : "영", "keys": note.word, "trailing": note.trailing,
                 "shown": note.shown, "result": note.result, "reason": note.reason,

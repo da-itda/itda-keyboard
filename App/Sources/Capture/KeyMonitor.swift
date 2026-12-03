@@ -24,6 +24,8 @@ final class KeyMonitor {
         /// The same, and this key too, the one that ended the word: it reaches the app
         /// after the replacement, so the app's autocorrect never sees the wrong word.
         case heldWithIt
+        /// Taken: the app never sees it (Tab on a completion).
+        case swallowed
     }
 
     var onConvert: ((_ triggeredAt: TimeInterval) -> Void)?
@@ -182,6 +184,8 @@ final class KeyMonitor {
         switch onKey?(USKeyboard.key(keyCode: keyCode, shift: flags.contains(.maskShift))) ?? .goesOn {
         case .goesOn:
             return pass
+        case .swallowed:
+            return nil
         case .holdsAfter:
             holdingSince = ProcessInfo.processInfo.systemUptime
             return pass
