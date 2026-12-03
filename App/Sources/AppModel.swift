@@ -221,10 +221,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Tab on a completion that shows: the rest of the word's keys go to the input method as
-    /// if typed, and the Tab goes nowhere.
+    /// if typed, and the Tab goes nowhere. In a terminal the label may still be on its way
+    /// (Ghostty reports its text late): Tab takes it then too.
     private func takeCompletion() -> Bool {
+        let label = ScreenText.frontmostIsTerminal ? preview.asked : preview.showing
         guard let offer, offer.typed == session.buffer.current, inputSources.currentMode == .korean,
-              preview.showing?.text == offer.word, preview.showing?.hint == "⇥"
+              label?.text == offer.word, label?.hint == "⇥"
         else { return false }
         let rest = String(offer.keys.dropFirst(offer.typed.count))
         EventPoster.keys(rest)

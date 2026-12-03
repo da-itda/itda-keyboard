@@ -26,6 +26,9 @@ final class PreviewPanel {
     private let latest = OSAllocatedUnfairLock(initialState: 0)
     /// The label on screen now, with its key; nil when none shows.
     private(set) var showing: (text: String, hint: String)?
+    /// The label asked for last and not hidden since, shown or still being placed (a
+    /// terminal's caret can take up to a second to find).
+    private(set) var asked: (text: String, hint: String)?
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 80, height: 24),
@@ -71,6 +74,7 @@ final class PreviewPanel {
         // A label with no key to press is a word the space (or the next keys) will fix.
         let keepTyping = reassure && label.hint.isEmpty
         showing = nil
+        asked = (text, label.hint)
         let hintText = keepTyping ? "그대로 치세요" : label.hint
         generation += 1
         let mine = generation
@@ -149,6 +153,7 @@ final class PreviewPanel {
     func hide() {
         generation += 1
         showing = nil
+        asked = nil
         panel.orderOut(nil)
     }
 

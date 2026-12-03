@@ -82,6 +82,10 @@ enum Probe {
         // The person's own (2026-10-29 ㅣlogitech, 2026-11-16 /ㅣlogin in Claude Code): a word
         // starting with ㅣ, switched in Ghostty, kept its first ㅣ. A bare prompt first.
         // The shell's own completion (zsh -f completes command names) after the fix.
+        // Korean completion: 있스 shows 있습니다 ⇥, and Tab finishes it, even before a
+        // terminal's label has found its place.
+        Case(name: "자동완성 있스 탭", startIn: .korean, typed: "dlTtm⇥", expected: "있습니다",
+             expectedSource: .korean, thenType: " ", expectedAfter: "있습니다 ", pressSwitch: false),
         Case(name: "한글 상태 ech 탭 완성", startIn: .korean, typed: "ech⇥", expected: "echo",
              expectedSource: .english, thenType: "", expectedAfter: "echo", pressSwitch: false, terminalOnly: true),
         // What Backspace leaves while a syllable is being composed (keyboard-itda quit).
