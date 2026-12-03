@@ -3,6 +3,24 @@ import Testing
 
 @Suite("Word buffer")
 struct WordBufferTests {
+    /// The cases Ghostty gets wrong: Backspace on a syllable of one jamo (it leaves the jamo).
+    @Test func knowsWhenOnlyOneJamoIsBeingComposed() {
+        func composingOne(_ keys: String) -> Bool {
+            var buffer = WordBuffer()
+            for key in keys {
+                if key == "⌫" { buffer.backspace(korean: true) } else { buffer.type(key, korean: true) }
+            }
+            return buffer.composingOneJamo
+        }
+        #expect(composingOne("l"))        // ㅣ
+        #expect(composingOne("rk⌫"))      // 가 → ㄱ
+        #expect(composingOne("lo"))       // ㅣㅐ: ㅐ alone
+        #expect(composingOne("dks⌫⌫"))    // 안 → 아 → ㅇ
+        #expect(!composingOne("rk"))      // 가
+        #expect(!composingOne("dks"))     // 안
+        #expect(!composingOne("rk⌫⌫"))    // nothing left
+    }
+
     @Test func targetsTheWordBeingTyped() {
         var buffer = WordBuffer()
         "dkssud".forEach { buffer.type($0) }

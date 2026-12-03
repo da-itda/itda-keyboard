@@ -84,6 +84,17 @@ enum Probe {
         // The shell's own completion (zsh -f completes command names) after the fix.
         Case(name: "한글 상태 ech 탭 완성", startIn: .korean, typed: "ech⇥", expected: "echo",
              expectedSource: .english, thenType: "", expectedAfter: "echo", pressSwitch: false, terminalOnly: true),
+        // What Backspace leaves while a syllable is being composed (keyboard-itda quit).
+        Case(name: "지움 ㅣ", startIn: .korean, typed: "/l⌫", expected: "/", expectedSource: .korean,
+             thenType: "", expectedAfter: "/", pressSwitch: false, terminalOnly: true),
+        Case(name: "지움 가 두 번", startIn: .korean, typed: "/rk⌫⌫", expected: "/", expectedSource: .korean,
+             thenType: "", expectedAfter: "/", pressSwitch: false, terminalOnly: true),
+        Case(name: "지움 가 한 번", startIn: .korean, typed: "/rk⌫", expected: "/ㄱ", expectedSource: .korean,
+             thenType: "", expectedAfter: "/ㄱ", pressSwitch: false, terminalOnly: true),
+        Case(name: "지움 이 끝 ㅐ", startIn: .korean, typed: "/lo⌫", expected: "/ㅣ", expectedSource: .korean,
+             thenType: "", expectedAfter: "/ㅣ", pressSwitch: false, terminalOnly: true),
+        Case(name: "지움 안 끝까지", startIn: .korean, typed: "/dks⌫⌫⌫", expected: "/", expectedSource: .korean,
+             thenType: "", expectedAfter: "/", pressSwitch: false, terminalOnly: true),
         Case(name: "글칸 l 지우고 login", startIn: .korean, typed: "l⌫login", expected: "login",
              expectedSource: .english, thenType: "", expectedAfter: "login", pressSwitch: true),
         Case(name: "한글 상태 /login 스위치", startIn: .korean, typed: "/login", expected: "/login",

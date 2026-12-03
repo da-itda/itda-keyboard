@@ -178,6 +178,40 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Takes the jamo Ghostty left behind a Backspace, once its text shows it after what
+    /// the line holds (Ghostty reports text up to a second late), unless a key came first.
+    /// Nothing is sent when it is not there: a Ghostty that takes the jamo itself loses
+    /// nothing.
+    private func takeStray(_ jamo: String) {
+        let keyAt = lastKeyAt
+        let before = session.line.beforeCaret + TypingSession.reading(session.buffer.current, .korean)
+        func attempt(_ left: [Double]) {
+            guard let delay = left.first else {
+                return DevTypingLog.write("Ghostty 남은 자모", ["jamo": jamo, "taken": false])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+                guard lastKeyAt == keyAt, ScreenText.keyAppID == "com.mitchellh.ghostty" else { return }
+                guard Self.lineShows(String(before.suffix(12)) + jamo) else { return attempt(Array(left.dropFirst())) }
+                EventPoster.backspaces(1)
+                DevTypingLog.write("Ghostty 남은 자모", ["jamo": jamo, "taken": true])
+            }
+        }
+        attempt([0.06, 0.15, 0.3, 0.5])
+    }
+
+    /// Whether a row of the focused terminal ends with `text`, past blanks and the border of
+    /// a full-screen program's input box (Claude Code's │; hints may follow below it).
+    private static func lineShows(_ text: String) -> Bool {
+        guard let screen = ScreenText.focusedValue() else { return false }
+        let rows = screen.split(separator: "\n", omittingEmptySubsequences: false)
+        let border: Set<Character> = [" ", "\u{00A0}", "│", "┃", "|", "▌", "█", "▏", "╯", "╰", "─"]
+        for row in rows.reversed() {
+            let content = String(row.reversed().drop { border.contains($0) }.reversed())
+            if content.hasSuffix(text) { return true }
+        }
+        return false
+    }
+
     /// A Tab in a terminal waits for its word's fix; the line starts over after it.
     private var startOverAfterConversion = false
 
@@ -403,6 +437,14 @@ final class AppModel: ObservableObject {
             session.contextLost()
             DevTypingLog.write("입력칸 바뀜", [:])
         }
+        // Ghostty keeps a lone composing jamo that Backspace should take (ㅣ⌫ leaves ㅣ, and a
+        // switch after `/l⌫login` made /ㅣlogin): known here, taken once it shows.
+        let stray: String? = {
+            guard case .backspace = key, terminal, ScreenText.keyAppID == "com.mitchellh.ghostty",
+                  inputSources.currentMode == .korean, session.buffer.composingOneJamo,
+                  let last = session.buffer.current.last else { return nil }
+            return TypingSession.reading(String(last), .korean)
+        }()
         var effects = session.key(key, screen: inputSources.currentMode, inTerminal: terminal,
                                   at: ProcessInfo.processInfo.systemUptime)
         // The word is fixed before the key that ended it reaches the app.
@@ -426,6 +468,7 @@ final class AppModel: ObservableObject {
         default: break
         }
         carryOut(effects)
+        if let stray { takeStray(stray) }
         if tabInTerminal {
             DevTypingLog.write("편집", ["key": "⇥", "fixed": effects.conversion != nil])
             if effects.conversion == nil { session.contextLost() } else { startOverAfterConversion = true }

@@ -28,6 +28,14 @@ public struct WordBuffer: Sendable {
 
     public init() {}
 
+    /// Korean mode is composing a syllable of one jamo (ㅣ, or ㄱ left of 가): the next
+    /// Backspace ends the composition. Ghostty leaves that jamo on screen instead of taking
+    /// it (2026-12-03; Terminal.app and TextEdit take it).
+    public var composingOneJamo: Bool {
+        guard composing, let last = current.last, last.isASCII, last.isLetter else { return false }
+        return lastSyllableLength() == 1
+    }
+
     /// - Parameter korean: the key went to the Korean input method.
     public mutating func type(_ character: Character, korean: Bool = false) {
         let letter = character.isASCII && character.isLetter
