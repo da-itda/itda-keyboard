@@ -11,6 +11,9 @@ enum USKeyboard {
     static func key(keyCode: Int, shift: Bool) -> TypingSession.Key {
         switch keyCode {
         case kVK_Space: return .boundary(" ")
+        // A word before Tab is fixed first in a terminal, so the shell completes `git che`
+        // and not `햣 ㅊㅗㄷ`; elsewhere Tab starts over (AppModel turns it back into .reset).
+        case kVK_Tab where !shift: return .boundary("\t")
         case kVK_Delete: return .backspace
         case kVK_LeftArrow where !shift: return .left
         case kVK_RightArrow where !shift: return .right

@@ -81,6 +81,11 @@ enum Probe {
              expectedSource: .korean, thenType: "", expectedAfter: "the 사 "),
         // The person's own (2026-10-29 ㅣlogitech, 2026-11-16 /ㅣlogin in Claude Code): a word
         // starting with ㅣ, switched in Ghostty, kept its first ㅣ. A bare prompt first.
+        // The shell's own completion (zsh -f completes command names) after the fix.
+        Case(name: "한글 상태 ech 탭 완성", startIn: .korean, typed: "ech⇥", expected: "echo",
+             expectedSource: .english, thenType: "", expectedAfter: "echo", pressSwitch: false, terminalOnly: true),
+        Case(name: "글칸 l 지우고 login", startIn: .korean, typed: "l⌫login", expected: "login",
+             expectedSource: .english, thenType: "", expectedAfter: "login", pressSwitch: true),
         Case(name: "한글 상태 /login 스위치", startIn: .korean, typed: "/login", expected: "/login",
              expectedSource: .english, thenType: "", expectedAfter: "/login", terminalOnly: true),
         Case(name: "한글 상태 /l 지우고 login 스위치", startIn: .korean, typed: "/l⌫login", expected: "/login",
@@ -585,6 +590,12 @@ enum Probe {
             if character == "⇄" {
                 try press(kVK_Space, flags: .maskControl)
                 try await pause(150)
+                continue
+            }
+            // ⇥ is Tab.
+            if character == "⇥" {
+                try press(kVK_Tab)
+                try await pause(60)
                 continue
             }
             // ⌫ is Backspace; … waits as a person reading the screen would.

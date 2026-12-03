@@ -178,6 +178,9 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A Tab in a terminal waits for its word's fix; the line starts over after it.
+    private var startOverAfterConversion = false
+
     /// When the last key was pressed (uptime).
     private var lastKeyAt = ProcessInfo.processInfo.systemUptime
     /// Whether memory was tidied since then.
@@ -376,6 +379,7 @@ final class AppModel: ObservableObject {
 
     /// From the tap, for every key: whether it and the keys after it wait for a replacement.
     private func keyPressed(_ key: TypingSession.Key) -> KeyMonitor.KeyOutcome {
+        var key = key
         lastKeyAt = ProcessInfo.processInfo.systemUptime
         tidiedSinceKey = false
         // A panel that takes keys without becoming the active app (Raycast, Spotlight) sends
@@ -389,6 +393,10 @@ final class AppModel: ObservableObject {
             refreshField()
         }
         let terminal = ScreenText.frontmostIsTerminal
+        // Tab ends the word in a terminal (fixed before the shell completes it); what the shell
+        // then fills in is not known, so the line starts over once the Tab has gone out.
+        let tabInTerminal = key == .boundary("\t") && terminal
+        if key == .boundary("\t"), !terminal { key = .reset }
         // A word starting in another field than the last word (a modal opened from the
         // keyboard): what the line held belongs to the field behind.
         if case .letter = key, session.buffer.current.isEmpty, !terminal, ScreenText.focusMoved() == true {
@@ -418,6 +426,10 @@ final class AppModel: ObservableObject {
         default: break
         }
         carryOut(effects)
+        if tabInTerminal {
+            DevTypingLog.write("편집", ["key": "⇥", "fixed": effects.conversion != nil])
+            if effects.conversion == nil { session.contextLost() } else { startOverAfterConversion = true }
+        }
         if effects.checkSoon {
             caretRests()
         } else {
@@ -596,6 +608,10 @@ final class AppModel: ObservableObject {
                                   ])
                                   let choice = carried.map { TypingSession.Choice(screen: $0.0, plan: $0.1) }
                                   self.carryOut(self.session.finished(conversion, carried: choice))
+                                  if self.startOverAfterConversion {
+                                      self.startOverAfterConversion = false
+                                      self.session.contextLost()
+                                  }
                               })
         }
     }

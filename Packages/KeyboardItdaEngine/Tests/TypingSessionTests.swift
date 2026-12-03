@@ -18,7 +18,7 @@ struct TypingSessionTests {
         var conversions: [TypingSession.Conversion] = []
         for character in keys {
             time += 0.1
-            let key: TypingSession.Key = " )".contains(character) ? .boundary(character)
+            let key: TypingSession.Key = " )\t".contains(character) ? .boundary(character)
                 : character == "(" ? .opener("(") : .letter(character)
             let effects = session.key(key, screen: mode, inTerminal: terminal, at: time)
             if let conversion = effects.conversion {
@@ -28,6 +28,22 @@ struct TypingSessionTests {
             }
         }
         return conversions
+    }
+
+    /// Tab after a command typed in Korean mode in a terminal: fixed first, then the Tab goes
+    /// on, so the shell completes `git che`, not `햣 ㅊㅗㄷ`.
+    @Test func aCommandEndedByTabIsFixedBeforeTheTab() throws {
+        var session = try session()
+        var time = 0.0
+        let git = type("git\t", &session, mode: .korean, at: &time)
+        #expect(git.first?.choices.first?.plan.insert == "git\t")
+        #expect(git.first?.before(boundary: "\t")?.choices.first?.plan.insert == "git")
+        session.contextLost()
+        let checkout = type("git che\t", &session, mode: .korean, at: &time)
+        #expect(checkout.last?.before(boundary: "\t")?.choices.first?.plan.insert == "che")
+        // A word typed right in English mode is left alone.
+        session.contextLost()
+        #expect(type("git\t", &session, mode: .english, at: &time).isEmpty)
     }
 
     @Test func oneUndoOfACommonWordTeachesNothing() throws {
