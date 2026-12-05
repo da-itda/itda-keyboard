@@ -37,6 +37,10 @@ final class KeyMonitor {
     var onClick: (() -> Void)?
     var onReset: (() -> Void)?
     var onTogglePause: (() -> Void)?
+    /// A key went by untouched because the frontmost app is one keyboard-itda stays out of:
+    /// whether it still is gets checked again (an app that came forward for a moment can be
+    /// taken as frontmost after it has gone).
+    var onKeyWhileExcluded: (() -> Void)?
     var isPaused = false
     /// The frontmost app is one keyboard-itda stays out of (ExcludedApps).
     var isExcluded = false
@@ -176,6 +180,10 @@ final class KeyMonitor {
 
         // Locked: not even read as a shortcut, so nothing asks the lock screen anything.
         if isLocked { return pass }
+        if isExcluded, !isPaused {
+            // After the tap has handed the key back.
+            DispatchQueue.main.async { [weak self] in self?.onKeyWhileExcluded?() }
+        }
         if isPaused || isExcluded || IsSecureEventInputEnabled() || !flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
             || flags.contains(.maskAlphaShift) {
             onShortcut?(keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand))

@@ -417,6 +417,7 @@ final class AppModel: ObservableObject {
         }
         monitor.onReset = { [weak self] in self?.resetAll() }
         monitor.onTogglePause = { [weak self] in self?.togglePause() }
+        monitor.onKeyWhileExcluded = { [weak self] in self?.recheckExcluded() }
         inputSources.onChange = { [weak self] in self?.refreshSource() }
         // The lock screen is never followed: keys there go by untouched and unlogged.
         for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
@@ -435,10 +436,16 @@ final class AppModel: ObservableObject {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                ScreenText.forgetKeyApp()
                 self?.session.contextLost()
                 self?.preview.hide()
                 self?.refreshExcluded()
                 self?.refreshField()
+            }
+            // The system may still name the app before for a moment: asked again.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                ScreenText.forgetKeyApp()
+                self?.refreshExcluded()
             }
         }
         learnedChanged()
@@ -802,6 +809,25 @@ final class AppModel: ObservableObject {
         session.learned = learned.lessons(in: slot)
         applyAdaptation(save: false)
         DevTypingLog.write("입력칸", ["field": slot, "bias": (session.englishBias * 100).rounded() / 100])
+    }
+
+    private var excludedCheckedAt: TimeInterval = 0
+
+    /// Keys typed while staying out: still in an app to stay out of? RustDesk forward for a
+    /// moment left keyboard-itda off in Ghostty for 16 minutes (2026-12-05): the app asked
+    /// at Ghostty's activation still said RustDesk, and nothing asked again.
+    private func recheckExcluded() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard inExcludedApp, now - excludedCheckedAt >= 0.5 else { return }
+        excludedCheckedAt = now
+        let was = frontAppID
+        refreshExcluded()
+        if !inExcludedApp {
+            session.contextLost()
+            refreshField()
+            log.notice("no longer staying out: \(was, privacy: .public) → \(self.frontAppID, privacy: .public)")
+            DevTypingLog.write("제외 풀림", ["from": was, "to": frontAppID])
+        }
     }
 
     private func refreshExcluded() {

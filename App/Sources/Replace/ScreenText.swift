@@ -51,6 +51,9 @@ enum ScreenText {
 
     static var keyAppID: String? { keyApp?.bundleIdentifier }
 
+    /// Another app came forward: the next ask goes to the system.
+    static func forgetKeyApp() { keyAppCache = nil }
+
     /// Whether the field with the keyboard is another one than at the last call: a modal or
     /// a panel opened from the keyboard moves the focus without a click (Aside's modal kept
     /// the line of the page behind it). Nil when the app does not say.
