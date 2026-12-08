@@ -190,7 +190,7 @@ internal static class Program
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>The app's key (Tools/make_icons.py) with the input mode's letter: 키 Hangul,
+    /// <summary>The app's key (Tools/make_icons.py) with the input mode's letter: ㅋ Hangul,
     /// K English, 잇 when it cannot be read; blue when on, grey when paused. Loaded once each.</summary>
     private static readonly Dictionary<string, Icon> Icons = [];
 

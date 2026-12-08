@@ -20,15 +20,14 @@ PAUSED = dict(bg="#9CA3AF", shadow="#6B7280", side="#E5E7EB", top="#FFFFFF", ink
 
 # Glyphs in units of the key's top face (its centre at 0,0, the face 474 wide), as rings
 # (centre, radius) and straight strokes. The menu bar icon (StatusItemController) repeats them.
-# The app icon is "잇"; the menu bar and the tray show the input mode: 키 Korean, K English.
+# The app icon is "잇"; the menu bar and the tray show the input mode: ㅋ Korean, K English.
 # Later language packs: the first letter of "keyboard" in the language, unless it looks like
 # a Latin letter (Russian Ы, Ukrainian Ї) — docs/PLAN.md.
 GLYPHS = {
     "itda": ([(-62, -78, 64)],
              [((112, -168), (112, 30)), ((8, 52), (-110, 158)), ((-28, 96), (112, 158))]),
     "ko": ([],
-           [((-150, -140), (30, -140)), ((30, -140), (-50, 150)), ((-150, 10), (-6, 10)),
-            ((115, -170), (115, 170))]),
+           [((-125, -150), (115, -150)), ((115, -150), (80, 160)), ((-125, 5), (98, 5))]),
     "en": ([],
            [((-95, -160), (-95, 160)), ((110, -160), (-85, 15)), ((-20, -40), (120, 160))]),
 }

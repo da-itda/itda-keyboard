@@ -41,10 +41,10 @@ final class StatusItemController {
     }
 
     /// Letters on the key, in Tools/make_icons.py's units (top face centre at 0,0): rings
-    /// (centre, radius) and strokes. 키 Korean, K English, 잇 when the source is neither.
+    /// (centre, radius) and strokes. ㅋ Korean, K English, 잇 when the source is neither.
     private static let glyphs: [String: (rings: [(CGFloat, CGFloat, CGFloat)], strokes: [((CGFloat, CGFloat), (CGFloat, CGFloat))])] = [
         "itda": ([(-62, -78, 64)], [((112, -168), (112, 30)), ((8, 52), (-110, 158)), ((-28, 96), (112, 158))]),
-        "ko": ([], [((-150, -140), (30, -140)), ((30, -140), (-50, 150)), ((-150, 10), (-6, 10)), ((115, -170), (115, 170))]),
+        "ko": ([], [((-125, -150), (115, -150)), ((115, -150), (80, 160)), ((-125, 5), (98, 5))]),
         "en": ([], [((-95, -160), (-95, 160)), ((110, -160), (-85, 15)), ((-20, -40), (120, 160))]),
     ]
 
