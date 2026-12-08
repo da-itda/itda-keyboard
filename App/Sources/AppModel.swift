@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var needsRelaunch = false
     @Published private(set) var isPaused = false
     @Published private(set) var sourceName = "-"
+    /// The input mode now, for the menu bar icon's letter.
+    @Published private(set) var inputMode: InputMode?
     @Published private(set) var lastRecord: ConversionRecord?
     @Published private(set) var packLoaded = false
     @Published private(set) var learnedCount = 0
@@ -988,6 +990,7 @@ final class AppModel: ObservableObject {
             carryOut(session.sourceSwitched(from: lastMode))
         }
         lastMode = mode
+        inputMode = inputSources.currentMode
         switch inputSources.currentMode {
         case .korean: sourceName = "한국어 두벌식"
         case .english: sourceName = "영어 (\(InputSources.currentID()?.split(separator: ".").last ?? "?"))"

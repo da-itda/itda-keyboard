@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import KeyboardItdaEngine
 import SwiftUI
 
 /// The menu bar icon and its panel. An AppKit status item rather than SwiftUI's
@@ -34,38 +35,52 @@ final class StatusItemController {
         item.button?.imagePosition = .imageOnly
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        paused = model.$isPaused.sink { [weak self] isPaused in
-            self?.item.button?.image = Self.icon(paused: isPaused)
+        paused = model.$isPaused.combineLatest(model.$inputMode).sink { [weak self] isPaused, mode in
+            self?.item.button?.image = Self.icon(paused: isPaused, mode: mode)
         }
     }
 
-    /// The app's key with "잇" (Tools/make_icons.py) as a template image: a solid key with the
-    /// glyph cut out and a line above its lower edge for depth; faint while paused.
-    private static func icon(paused: Bool) -> NSImage? {
+    /// Letters on the key, in Tools/make_icons.py's units (top face centre at 0,0): rings
+    /// (centre, radius) and strokes. 키 Korean, K English, 잇 when the source is neither.
+    private static let glyphs: [String: (rings: [(CGFloat, CGFloat, CGFloat)], strokes: [((CGFloat, CGFloat), (CGFloat, CGFloat))])] = [
+        "itda": ([(-62, -78, 64)], [((112, -168), (112, 30)), ((8, 52), (-110, 158)), ((-28, 96), (112, 158))]),
+        "ko": ([], [((-150, -140), (30, -140)), ((30, -140), (-50, 150)), ((-150, 10), (-6, 10)), ((115, -170), (115, 170))]),
+        "en": ([], [((-95, -160), (-95, 160)), ((110, -160), (-85, 15)), ((-20, -40), (120, 160))]),
+    ]
+
+    /// The app's key (Tools/make_icons.py) as a template image: a solid key with the input
+    /// mode's letter cut out and a line above its lower edge for depth; faint while paused.
+    private static func icon(paused: Bool, mode: InputMode?) -> NSImage? {
+        let name = mode == .korean ? "ko" : mode == .english ? "en" : "itda"
+        guard let glyph = glyphs[name] else { return nil }
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             guard let context = NSGraphicsContext.current else { return false }
             NSColor.black.withAlphaComponent(paused ? 0.4 : 1).setFill()
             NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 16, height: 16), xRadius: 4, yRadius: 4).fill()
             context.compositingOperation = .clear
             NSBezierPath(rect: NSRect(x: 3, y: 13.4, width: 12, height: 0.9)).fill()
-            // 잇 in the generator's units (top face centre at 0,0), scaled to the key.
             let scale: CGFloat = 0.026
             let point = { (x: CGFloat, y: CGFloat) in NSPoint(x: 9 + x * scale, y: 7.6 + y * scale) }
-            let glyph = NSBezierPath()
-            glyph.lineWidth = 56 * scale
-            glyph.lineCapStyle = .round
-            glyph.appendOval(in: NSRect(x: point(-62, -78).x - 64 * scale, y: point(-62, -78).y - 64 * scale,
-                                        width: 128 * scale, height: 128 * scale))
-            for (from, to) in [((112, -168), (112, 30)), ((8, 52), (-110, 158)), ((-28, 96), (112, 158))] as [((CGFloat, CGFloat), (CGFloat, CGFloat))] {
-                glyph.move(to: point(from.0, from.1))
-                glyph.line(to: point(to.0, to.1))
+            let path = NSBezierPath()
+            path.lineWidth = 56 * scale
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            for (x, y, radius) in glyph.rings {
+                let centre = point(x, y)
+                path.appendOval(in: NSRect(x: centre.x - radius * scale, y: centre.y - radius * scale,
+                                           width: 2 * radius * scale, height: 2 * radius * scale))
+            }
+            for (from, to) in glyph.strokes {
+                path.move(to: point(from.0, from.1))
+                path.line(to: point(to.0, to.1))
             }
             NSColor.black.setStroke()
-            glyph.stroke()
+            path.stroke()
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = paused ? "키보드잇다 일시정지" : "키보드잇다"
+        image.accessibilityDescription = (paused ? "키보드잇다 일시정지" : "키보드잇다")
+            + (mode == .korean ? ", 한글" : mode == .english ? ", 영어" : "")
         return image
     }
 

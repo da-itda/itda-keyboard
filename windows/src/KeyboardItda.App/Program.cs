@@ -76,11 +76,12 @@ internal static class Program
                              new ToolStripSeparator(), words, forget, new ToolStripSeparator(), startup, openLog, quit]);
         icon.ContextMenuStrip = menu;
 
+        var glyph = "itda";
         void Refresh()
         {
             words.Text = $"학습한 단어 {typist.LearnedCount}개";
             words.Enabled = false;
-            icon.Icon = MakeIcon(typist.Paused);
+            icon.Icon = MakeIcon(typist.Paused, glyph);
             icon.Text = typist.Paused ? "키보드잇다 — 일시정지" : settings.Automatic ? "키보드잇다 — 자동 변환" : "키보드잇다 — 스위치만";
         }
         void Save() => Write(SettingsFile, settings);
@@ -106,6 +107,27 @@ internal static class Program
         quit.Click += (_, _) => Application.Exit();
         // A click on the icon pauses or resumes.
         icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) pause.Checked = !pause.Checked; };
+        // The letter follows the input mode: read off the UI thread (the input method answers
+        // by message, up to 200 ms when an app hangs), shown on it when it changed.
+        var reading = 0;
+        using var ui = new Control();
+        _ = ui.Handle;
+        using var modeWatch = new System.Windows.Forms.Timer { Interval = 300 };
+        modeWatch.Tick += (_, _) =>
+        {
+            if (Interlocked.Exchange(ref reading, 1) == 1) return;
+            Task.Run(() =>
+            {
+                string now;
+                try { now = ModeGlyph(); } catch { now = "itda"; }
+                ui.BeginInvoke(() =>
+                {
+                    reading = 0;
+                    if (now != glyph) { glyph = now; icon.Icon = MakeIcon(typist.Paused, glyph); }
+                });
+            });
+        };
+        modeWatch.Start();
         Refresh();
         icon.ShowBalloonTip(3000, "키보드잇다", $"켜졌습니다. 잘못된 모드로 친 단어를 고쳐 줍니다. 스위치는 {(settings.Switch == SwitchKey.LeftAlt ? "왼쪽 Alt" : "오른쪽 Ctrl")}.", ToolTipIcon.None);
 
@@ -168,13 +190,25 @@ internal static class Program
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>The app's key with "잇" (Tools/make_icons.py): blue when on, grey when paused,
-    /// at the tray's own size.</summary>
-    private static Icon MakeIcon(bool paused)
+    /// <summary>The app's key (Tools/make_icons.py) with the input mode's letter: 키 Hangul,
+    /// K English, 잇 when it cannot be read; blue when on, grey when paused. Loaded once each.</summary>
+    private static readonly Dictionary<string, Icon> Icons = [];
+
+    private static Icon MakeIcon(bool paused, string glyph = "itda")
     {
-        var name = paused ? "KeyboardItda.App.Icons.keyboard-itda-paused.ico" : "KeyboardItda.App.Icons.keyboard-itda.ico";
+        var name = $"KeyboardItda.App.Icons.tray-{glyph}{(paused ? "-paused" : "")}.ico";
+        if (Icons.TryGetValue(name, out var icon)) return icon;
         using var stream = typeof(Program).Assembly.GetManifestResourceStream(name)!;
-        return new Icon(stream, SystemInformation.SmallIconSize);
+        return Icons[name] = new Icon(stream, SystemInformation.SmallIconSize);
+    }
+
+    /// <summary>The letter for the window in front: its Korean input method's mode, or English
+    /// for any other keyboard layout.</summary>
+    private static string ModeGlyph()
+    {
+        var target = KoreanIme.Front();
+        if (!KoreanIme.IsKorean(target)) return "en";
+        return KoreanIme.Read(target) is { } state ? (state.Open && state.Hangul ? "ko" : "en") : "itda";
     }
 
     private static T? Read<T>(string path)

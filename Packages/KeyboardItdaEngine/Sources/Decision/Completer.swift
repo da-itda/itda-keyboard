@@ -15,7 +15,7 @@ public struct Completer: Sendable {
     private var personalKeys: [String] = []
 
     /// How likely the best word must be.
-    public var threshold = 0.8
+    public var threshold = 0.7
     /// Keys typed before anything is offered.
     public var minimumKeys = 3
 

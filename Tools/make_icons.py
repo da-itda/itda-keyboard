@@ -4,8 +4,8 @@ the Mac app icon and the Windows icons. The glyph is drawn from strokes, not a f
 stays crisp and carries no font licence.
 
   Assets/AppIcon.icns                                  Mac app icon (build_app.py copies it)
-  windows/src/KeyboardItda.App/Icons/keyboard-itda.ico         Windows program and tray icon
-  windows/src/KeyboardItda.App/Icons/keyboard-itda-paused.ico  tray icon while paused
+  windows/src/KeyboardItda.App/Icons/keyboard-itda.ico         Windows program icon
+  windows/src/KeyboardItda.App/Icons/tray-<glyph>[-paused].ico tray icons by input mode
 """
 from pathlib import Path
 import shutil
@@ -18,14 +18,24 @@ ROOT = Path(__file__).resolve().parents[1]
 ON = dict(bg="#3B82F6", shadow="#1E4FB0", side="#E3E8EF", top="#FFFFFF", ink="#1F2937")
 PAUSED = dict(bg="#9CA3AF", shadow="#6B7280", side="#E5E7EB", top="#FFFFFF", ink="#4B5563")
 
-# "잇" in units of the key's top face (its centre at 0,0, the face 474 wide): ㅇ, ㅣ, ㅅ.
-RING = (-62, -78, 64)               # centre and radius
-BAR = ((112, -168), (112, 30))
-SIOT = (((8, 52), (-110, 158)), ((-28, 96), (112, 158)))
+# Glyphs in units of the key's top face (its centre at 0,0, the face 474 wide), as rings
+# (centre, radius) and straight strokes. The menu bar icon (StatusItemController) repeats them.
+# The app icon is "잇"; the menu bar and the tray show the input mode: 키 Korean, K English.
+# Later language packs: the first letter of "keyboard" in the language, unless it looks like
+# a Latin letter (Russian Ы, Ukrainian Ї) — docs/PLAN.md.
+GLYPHS = {
+    "itda": ([(-62, -78, 64)],
+             [((112, -168), (112, 30)), ((8, 52), (-110, 158)), ((-28, 96), (112, 158))]),
+    "ko": ([],
+           [((-150, -140), (30, -140)), ((30, -140), (-50, 150)), ((-150, 10), (-6, 10)),
+            ((115, -170), (115, 170))]),
+    "en": ([],
+           [((-95, -160), (-95, 160)), ((110, -160), (-85, 15)), ((-20, -40), (120, 160))]),
+}
 STROKE = 56
 
 
-def draw(size, colors, small):
+def draw(size, colors, small, glyph="itda"):
     """One square image. Small sizes fill the whole square and enlarge the key."""
     S = 1024 * 4
     k = S / 1024
@@ -54,12 +64,13 @@ def draw(size, colors, small):
         for x, y in ((x0, y0), (x1, y1)):
             d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=ink)
 
-    rx, ry = P(RING[0], RING[1])
-    r = RING[2] * g * k
-    d.ellipse([rx - r - w / 2, ry - r - w / 2, rx + r + w / 2, ry + r + w / 2], fill=ink)
-    d.ellipse([rx - r + w / 2, ry - r + w / 2, rx + r - w / 2, ry + r - w / 2], fill=colors["top"])
-    line(*BAR)
-    for stroke in SIOT:
+    rings, strokes = GLYPHS[glyph]
+    for x, y, radius in rings:
+        rx, ry = P(x, y)
+        r = radius * g * k
+        d.ellipse([rx - r - w / 2, ry - r - w / 2, rx + r + w / 2, ry + r + w / 2], fill=ink)
+        d.ellipse([rx - r + w / 2, ry - r + w / 2, rx + r - w / 2, ry + r - w / 2], fill=colors["top"])
+    for stroke in strokes:
         line(*stroke)
     return image.resize((size, size), Image.LANCZOS)
 
@@ -82,9 +93,14 @@ def windows_icons():
     folder = ROOT / "windows/src/KeyboardItda.App/Icons"
     folder.mkdir(parents=True, exist_ok=True)
     outs = []
-    for name, colors in (("keyboard-itda.ico", ON), ("keyboard-itda-paused.ico", PAUSED)):
+    sets = [("keyboard-itda.ico", ON, "itda")]
+    for glyph in GLYPHS:
+        sets += [(f"tray-{glyph}.ico", ON, glyph), (f"tray-{glyph}-paused.ico", PAUSED, glyph)]
+    for old in folder.glob("*.ico"):
+        old.unlink()
+    for name, colors, glyph in sets:
         sizes = (16, 20, 24, 32, 40, 48, 64, 256)
-        images = [draw(s, colors, small=s <= 40) for s in sizes]
+        images = [draw(s, colors, s <= 40, glyph) for s in sizes]
         out = folder / name
         images[-1].save(out, format="ICO", sizes=[(s, s) for s in sizes], append_images=images[:-1])
         outs.append(out)
@@ -94,12 +110,14 @@ def windows_icons():
 def preview():
     """A sheet of every size for checking by eye."""
     sizes = (16, 32, 64, 128, 256)
-    sheet = Image.new("RGBA", (sum(sizes) + 20 * len(sizes) + 20, 256 * 2 + 60), (236, 238, 242, 255))
-    x = 20
-    for s in sizes:
-        sheet.alpha_composite(draw(s, ON, s <= 40), (x, 20))
-        sheet.alpha_composite(draw(s, PAUSED, s <= 40), (x, 300))
-        x += s + 20
+    width = sum(sizes) + 20 * len(sizes) + 20
+    sheet = Image.new("RGBA", (width * len(GLYPHS), 256 * 2 + 60), (236, 238, 242, 255))
+    for n, glyph in enumerate(GLYPHS):
+        x = 20 + n * width
+        for s in sizes:
+            sheet.alpha_composite(draw(s, ON, s <= 40, glyph), (x, 20))
+            sheet.alpha_composite(draw(s, PAUSED, s <= 40, glyph), (x, 300))
+            x += s + 20
     return sheet
 
 
