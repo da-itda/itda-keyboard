@@ -152,7 +152,7 @@ struct OnboardingView: View {
             Text("이렇게 씁니다").font(.title3.bold())
             Tip(icon: "text.cursor", title: "한/영 키 없이 그대로 치기", text: "잘못된 상태로 쳐도 멈추지 마세요. 커서 옆에 바뀔 단어와 \"그대로 치세요\"가 보이면 띄어쓰기에서 바뀝니다.")
             Tip(icon: "command", title: "오른쪽 ⌘ 한 번", text: "놓친 단어를 바꾸고, 방금 바뀐 단어는 되돌립니다. 고친 단어는 기억합니다.")
-            Tip(icon: "keyboard", title: "메뉴 막대의 키보드 아이콘", text: "자동 변환·말풍선을 켜고 끄고, 일시정지(⌃⌥⌘P)합니다.")
+            Tip(icon: "keyboard", title: "메뉴 막대의 \"잇\" 키 아이콘", text: "자동 변환·말풍선을 켜고 끄고, 일시정지(⌃⌥⌘P)합니다.")
         }
     }
 }

@@ -10,10 +10,12 @@
     <AssemblyName>KeyboardItda</AssemblyName>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Icons\keyboard-itda.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\KeyboardItda.Platform\KeyboardItda.Platform.csproj" />
+    <EmbeddedResource Include="Icons\*.ico" LogicalName="KeyboardItda.App.Icons.%(Filename)%(Extension)" />
     <None Include="..\..\..\LangPacks\ko-en\**" LinkBase="LangPacks\ko-en" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -168,21 +168,13 @@ internal static class Program
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>"잇" on a round mark: blue when on, grey when paused.</summary>
+    /// <summary>The app's key with "잇" (Tools/make_icons.py): blue when on, grey when paused,
+    /// at the tray's own size.</summary>
     private static Icon MakeIcon(bool paused)
     {
-        using var bitmap = new Bitmap(32, 32);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            using var fill = new SolidBrush(paused ? Color.FromArgb(140, 140, 140) : Color.FromArgb(37, 99, 235));
-            graphics.FillEllipse(fill, 1, 1, 30, 30);
-            using var font = new Font("Malgun Gothic", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            graphics.DrawString("잇", font, Brushes.White, new RectangleF(0, 1, 32, 32), format);
-        }
-        return Icon.FromHandle(bitmap.GetHicon());
+        var name = paused ? "KeyboardItda.App.Icons.keyboard-itda-paused.ico" : "KeyboardItda.App.Icons.keyboard-itda.ico";
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream(name)!;
+        return new Icon(stream, SystemInformation.SmallIconSize);
     }
 
     private static T? Read<T>(string path)
