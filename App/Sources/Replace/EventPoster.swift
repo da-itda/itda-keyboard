@@ -36,6 +36,15 @@ enum EventPoster {
         post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ForwardDelete), keyDown: false))
     }
 
+    /// ⌘A: selects the whole field, so the text typed next replaces all of it.
+    static func selectAll() {
+        let source = CGEventSource(stateID: .privateState)
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: true), flags: .maskCommand)
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: true), flags: .maskCommand)
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: false), flags: .maskCommand)
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: false))
+    }
+
     /// Between keys sent to a terminal.
     private static let pace: useconds_t = 4_000
 

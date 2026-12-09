@@ -149,18 +149,29 @@ final class Converter {
             let browser = !untrusted && ScreenText.frontmostIsBrowser
             let nothingAfter = browser && ScreenText.textAfterCaret(length: 1) == ""
             let clearsSelection = selected.map { $0 > 0 } ?? (startsField && browser) || nothingAfter
+            // Aside's new tab field, a ProseMirror editor, took one Backspace fewer than sent
+            // whenever more than one letter went, and the first letter stayed (ㅜnaver.com,
+            // 촘chatgpt.com; 2026-12-09; not its address bar, plain pages, Chrome, Safari or
+            // TextEdit). Where the word is all such an editor holds, it is selected whole and
+            // typed over. Not in plain fields: in a Chrome page the text typed over went (er.com).
+            let wholeField = browser && startsField && plan.deleteCount > 1
+                && ScreenText.focusedIsProseMirror()
+                && ScreenText.focusedValue()?.trimmingCharacters(in: .whitespacesAndNewlines) == plan.expectedOnScreen
             if browser {
                 DevTypingLog.write("지우기 전", ["selected": selected ?? -1, "nothingAfter": nothingAfter,
-                                              "startsField": startsField, "delete": clearsSelection])
+                                              "startsField": startsField, "delete": clearsSelection,
+                                              "wholeField": wholeField])
             }
             // Korean typed where the screen cannot be read (Codex, Claude, other Electron
             // apps): the switch commits the syllable being composed, but late, and a Backspace
             // that comes first takes only its vowel, so the word's first letter stayed (ㅣlogin,
             // reported 10+ times a day, 2026-12-01). Given longer to commit, Backspaces spaced.
             let unreadableKorean = screen == .korean && check == .unsupported
-            let replace = { [self] (commitWaited: Double) in
-                if clearsSelection { EventPoster.forwardDelete() }
-                EventPoster.backspaces(plan.deleteCount, paced: untrusted || unreadableKorean)
+            // Elsewhere in such an editor, a Backspace at a time, each followed by a look at
+            // what is left of the word, until none is: whichever one it drops.
+            let stepwise = !wholeField && browser && plan.deleteCount > 1 && ScreenText.focusedIsProseMirror()
+            let context = stepwise ? ScreenText.textBeforeCaret(length: plan.expectedOnScreen.utf16.count + 40) : nil
+            let typeOver = { [self] (commitWaited: Double) in
                 EventPoster.text(plan.insert, paced: untrusted)
                 // The app is in English now, whichever mode the word was typed in, unless it
                 // stayed Korean throughout.
@@ -197,6 +208,21 @@ final class Converter {
                            replaceMs: replaceMs, landed: landed)
                 }
             }
+            let replace = { [self] (commitWaited: Double) in
+                if wholeField {
+                    EventPoster.selectAll()
+                    typeOver(commitWaited)
+                } else if stepwise, let context, context.hasSuffix(plan.expectedOnScreen) {
+                    if clearsSelection { EventPoster.forwardDelete() }
+                    let prefix = String(context.dropLast(plan.expectedOnScreen.count))
+                    Self.deleteStepwise(word: plan.expectedOnScreen, after: prefix, window: context.utf16.count,
+                                        tries: plan.deleteCount + 3, sent: 0) { typeOver(commitWaited) }
+                } else {
+                    if clearsSelection { EventPoster.forwardDelete() }
+                    EventPoster.backspaces(plan.deleteCount, paced: untrusted || unreadableKorean)
+                    typeOver(commitWaited)
+                }
+            }
             if staysKorean {
                 // The boundary that ended the word commits the last syllable on its way.
                 let wait = commitWaitMs
@@ -230,6 +256,23 @@ final class Converter {
                     "now": inputSources.currentMode.map { $0 == .korean ? "한" : "영" } ?? "?",
                 ])
             }
+        }
+    }
+
+    /// One Backspace, a look at the field, and again, until nothing of `word` is left after
+    /// `prefix` (what was before it): for an editor that drops a Backspace now and then.
+    /// Stops, leaving the rest, when the field reads as neither.
+    private static func deleteStepwise(word: String, after prefix: String, window: Int, tries: Int, sent: Int,
+                                       then: @escaping () -> Void) {
+        let now = ScreenText.textBeforeCaret(length: window) ?? ""
+        let left = (0...word.count).reversed().first { now.hasSuffix(prefix + String(word.prefix($0))) }
+        guard let left, left > 0, tries > 0 else {
+            DevTypingLog.write("단계 지우기", ["sent": sent, "word": word, "left": left ?? -1])
+            return then()
+        }
+        EventPoster.backspaces(1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            deleteStepwise(word: word, after: prefix, window: window, tries: tries - 1, sent: sent + 1, then: then)
         }
     }
 

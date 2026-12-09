@@ -115,6 +115,14 @@ enum ScreenText {
         return .address
     }
 
+    /// The focused field is a ProseMirror editor (TipTap; Aside's new tab field, many web
+    /// chat inputs), by its DOM classes.
+    static func focusedIsProseMirror() -> Bool {
+        guard let focused = focusedElement(), let classes = attribute(focused, "AXDOMClassList") as? [String]
+        else { return false }
+        return classes.contains("ProseMirror")
+    }
+
     /// The whole value of the focused field, for the probe's checks.
     static func focusedValue() -> String? {
         guard let focused = focusedElement() else { return nil }
