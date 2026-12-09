@@ -231,6 +231,40 @@ struct TypingSessionTests {
         #expect(conversions.first?.choices.first?.plan.insert == "PC")
     }
 
+    /// Real use (2026-12-09): an address typed in Korean mode in a new tab, where no space
+    /// comes to judge it, switches once its ending is typed: 샨새교.채 becomes tistory.co and
+    /// the m comes in English. A Korean word before a dot without a space stays.
+    @Test func anAddressSwitchesAtItsEnding() throws {
+        // docs switches at its own first keys already, and the rest comes in English.
+        for (keys, wanted) in [("tistory.co", "tistory.co"), ("x.co", "x.co"), ("docs.google.co", "docs")] {
+            var session = try session(whileTyping: true)
+            var time = 0.0
+            let conversions = type(keys, &session, mode: .korean, terminal: false, at: &time)
+            #expect(conversions.last?.kind == .whileTyping, "\(keys)")
+            #expect(conversions.last?.choices.first?.plan.insert == wanted,
+                    "\(keys): \(conversions.map { $0.choices.map(\.plan.insert) })")
+        }
+        for keys in ["naver.co", "velog.io", "notion.so", "google.co", "kakao.co", "coupang.co", "github.co"] {
+            var session = try session(whileTyping: true)
+            var time = 0.0
+            let conversions = type(keys, &session, mode: .korean, terminal: false, at: &time)
+            // Switched at its name already or at its ending: either way the rest is English.
+            #expect(!conversions.isEmpty, "\(keys)")
+        }
+        // Korean words before a dot with no space after it stay Korean.
+        for keys in ["dkssud.co", "ajrdjdy.co", "tkdydgo.co", "gksk.co", "rkatk.co", "qksrkqtmqslek.co"] {
+            var session = try session(whileTyping: true)
+            var time = 0.0
+            let conversions = type(keys, &session, mode: .korean, terminal: false, at: &time)
+            #expect(conversions.allSatisfy { $0.choices.first?.plan.insert.contains(".") != true },
+                    "\(keys): \(conversions.map { $0.choices.map(\.plan.insert) })")
+        }
+        #expect(TypingSession.isTypedAddress("tistory.com"))
+        #expect(!TypingSession.isTypedAddress("tistory"))
+        #expect(!TypingSession.isTypedAddress("Tistory.com"))
+        #expect(!TypingSession.isTypedAddress("1.com"))
+    }
+
     /// Real use (2026-11-09): 해주세요 with a key missed (gon…) switched to English at its
     /// third key after a Korean word, and the rest came out gonwtpdy.
     @Test func aMissedKeyInKoreanIsNoSwitch() throws {

@@ -1135,13 +1135,38 @@ public struct TypingSession: Sendable {
     /// Once per word; a word typed over a switch or fixed with Backspace is left to the
     /// person.
     private mutating func switchedWhileTyping(screen: InputMode?, inTerminal: Bool) -> Conversion? {
-        // Letters only: a link or a path (www.naver.com) is judged whole at its end.
+        // Letters only, or an address typed in Korean mode once its ending is there
+        // (tistory.co, x.co: a new tab or an address bar has no space to judge it at; the
+        // user, 2026-12-09). Other links and paths are judged whole at their end.
+        let link = screen == .korean && Self.isTypedAddress(buffer.current)
         guard switchWhileTyping, automatic, !switchedThisWord, wordIsWhole, editing == nil, checked == nil,
-              buffer.breaks.isEmpty, buffer.current.allSatisfy({ $0.isASCII && $0.isLetter }), let screen, var decider
+              buffer.breaks.isEmpty, link || buffer.current.allSatisfy({ $0.isASCII && $0.isLetter }),
+              let screen, var decider
         else { surelyRun = 0; return nil }
         decider.learned = learned
         decider.learnedMixed = learnedMixed
         let word = buffer.current
+        // Its name must be English as a word of its own would be at a space, or likelier
+        // English by its keys (tistory), or a lone jamo read as Korean (x as ㅌ); 먹어요.채소
+        // typed without a space is no address.
+        if link {
+            let name = String(word.prefix { $0 != "." })
+            let english = decider.verdict(word: name, trailing: " ", screen: .korean,
+                                          previousWasKorean: previousWasKorean).plan != nil
+            let reading = Self.reading(name, .korean)
+            guard english || decider.earlyOdds(word: name, screen: .korean) > 0
+                    || (reading.count == 1 && reading.allSatisfy(ManualConversion.isLoneJamo))
+            else { return nil }
+            // Whole: the manual plan splits at dots and would turn only 채 into co.
+            let shown = Self.reading(word, .korean)
+            let plan = ReplacementPlan(deleteCount: shown.count, expectedOnScreen: shown, insert: word, target: .english)
+            surelyRun = 0
+            switchedEarly = false
+            switchedThisWord = true
+            switchedFrom = screen
+            buffer.restart(with: word, composingLast: 0)
+            return makeConversion(.whileTyping, [Choice(screen: screen, plan: plan)], knownScreen: true, composeKeys: "")
+        }
         // A key missed in a Korean word after a Korean word (해ㅜ typed gon for 해주…): left
         // for the space, which judges the whole word.
         if screen == .korean, previousWasKorean == true, decider.missedKeyOfKorean(word) {
@@ -1188,6 +1213,24 @@ public struct TypingSession: Sendable {
         buffer.restart(with: word, composingLast: composeKeys.count)
         return makeConversion(.whileTyping, [Choice(screen: screen, plan: plan)], knownScreen: true,
                               composeKeys: composeKeys)
+    }
+
+    /// Endings of web addresses, as typed keys.
+    static let addressEndings: Set<String> = [
+        "com", "net", "org", "io", "co", "kr", "so", "ai", "dev", "app", "me", "tv", "gg", "xyz", "info",
+        "biz", "edu", "gov", "us", "uk", "jp", "cn", "de", "fr", "ca", "au", "in", "ly", "to", "sh", "im",
+        "page", "site", "shop", "store", "blog", "cloud", "tech"
+    ]
+
+    /// Keys that spell a web address: lower-case names and dots, ending in a known ending
+    /// (tistory.com, docs.google.co, x.co).
+    public static func isTypedAddress(_ keys: String) -> Bool {
+        let parts = keys.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 2, let ending = parts.last, addressEndings.contains(String(ending)) else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.first != "-" && part.last != "-"
+                && part.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" }
+        } && parts.first!.contains(where: \.isLetter)
     }
 
     // MARK: Labels
