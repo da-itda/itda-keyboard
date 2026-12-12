@@ -42,11 +42,10 @@ def draw(size, colors, small, glyph="itda"):
     d = ImageDraw.Draw(image)
     box = lambda x0, y0, x1, y1: [x0 * k, y0 * k, x1 * k, y1 * k]
     if small:
+        # Flat at tray size: the key's lower bands read as an underline there.
         d.rounded_rectangle(box(0, 0, 1024, 1024), 220 * k, fill=colors["bg"])
-        d.rounded_rectangle(box(130, 190, 894, 954), 150 * k, fill=colors["shadow"])
-        d.rounded_rectangle(box(130, 130, 894, 894), 150 * k, fill=colors["side"])
-        d.rounded_rectangle(box(205, 165, 819, 779), 115 * k, fill=colors["top"])
-        cx, cy, g = 512, 472, 1.30
+        d.rounded_rectangle(box(130, 130, 894, 894), 150 * k, fill=colors["top"])
+        cx, cy, g = 512, 512, 1.30
     else:
         d.rounded_rectangle(box(100, 100, 924, 924), 185 * k, fill=colors["bg"])
         d.rounded_rectangle(box(215, 250, 809, 844), 120 * k, fill=colors["shadow"])

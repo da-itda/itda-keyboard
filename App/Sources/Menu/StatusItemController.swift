@@ -49,7 +49,8 @@ final class StatusItemController {
     ]
 
     /// The app's key (Tools/make_icons.py) as a template image: a solid key with the input
-    /// mode's letter cut out and a line above its lower edge for depth; faint while paused.
+    /// mode's letter cut out, nothing else (a depth line read as an underline); faint while
+    /// paused.
     private static func icon(paused: Bool, mode: InputMode?) -> NSImage? {
         let name = mode == .korean ? "ko" : mode == .english ? "en" : "itda"
         guard let glyph = glyphs[name] else { return nil }
@@ -58,9 +59,8 @@ final class StatusItemController {
             NSColor.black.withAlphaComponent(paused ? 0.4 : 1).setFill()
             NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 16, height: 16), xRadius: 4, yRadius: 4).fill()
             context.compositingOperation = .clear
-            NSBezierPath(rect: NSRect(x: 3, y: 13.4, width: 12, height: 0.9)).fill()
             let scale: CGFloat = 0.026
-            let point = { (x: CGFloat, y: CGFloat) in NSPoint(x: 9 + x * scale, y: 7.6 + y * scale) }
+            let point = { (x: CGFloat, y: CGFloat) in NSPoint(x: 9 + x * scale, y: 9 + y * scale) }
             let path = NSBezierPath()
             path.lineWidth = 56 * scale
             path.lineCapStyle = .round
