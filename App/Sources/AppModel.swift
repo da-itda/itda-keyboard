@@ -651,6 +651,9 @@ final class AppModel: ObservableObject {
 
     /// Fixes counted toward learning a word, kept across launches.
     private var fixCounts = FixCounts.load()
+    /// The last lesson and what it replaced, where (a field kind, or nil for every place),
+    /// so a switch taken straight back undoes only it.
+    private var lastLesson: (keys: String, slot: String?, before: InputMode?, beforeMixed: Int?)?
 
     private func saveFixCounts() {
         let now = FixCounts(switched: session.switchedOnce, undone: session.undoneOnce)
@@ -662,26 +665,40 @@ final class AppModel: ObservableObject {
     private func carryOut(_ effects: TypingSession.Effects) {
         defer { saveFixCounts() }
         for keys in effects.forgotten {
-            forget(keys)
+            // The lesson just made, taken straight back: only it is undone, where it was
+            // kept; the word's lessons in other places stay.
+            if let last = lastLesson, last.keys == keys {
+                learned.restore(keys, meant: last.before, mixed: last.beforeMixed, onlyIn: last.slot)
+                learnedChanged()
+            } else {
+                forget(keys)
+            }
+            lastLesson = nil
             DevTypingLog.write("학습 취소", ["keys": keys])
         }
         for lesson in effects.learnedMixed {
+            lastLesson = (lesson.keys, nil, learned.entries[lesson.keys], learned.mixed[lesson.keys])
             learned.learnMixed(lesson.keys, headKeys: lesson.headKeys)
             learnedChanged()
             DevTypingLog.write("학습", ["keys": lesson.keys, "meant": "섞음", "head": lesson.headKeys, "field": fieldSlot])
         }
         for lesson in effects.learned {
-            if session.learnsOnlyHere(lesson.keys, meant: lesson.meant) {
+            let place = LessonPlace.of(meant: lesson.meant, everywhere: learned.entries[lesson.keys],
+                                       here: learned.lesson(lesson.keys, onlyIn: fieldSlot),
+                                       shortAndCommonTheOtherWay: session.learnsOnlyHere(lesson.keys, meant: lesson.meant))
+            if place == .onlyHere {
+                lastLesson = (lesson.keys, fieldSlot, learned.lesson(lesson.keys, onlyIn: fieldSlot), nil)
                 learned.learn(lesson.keys, meant: lesson.meant, onlyIn: fieldSlot)
                 learnedChanged()
             } else {
+                lastLesson = (lesson.keys, nil, learned.entries[lesson.keys], learned.mixed[lesson.keys])
                 remember(lesson.keys, meant: lesson.meant)
             }
             // The place leans toward what the person meant there, from now on.
             adaptation.record(slot: fieldSlot, meant: lesson.meant)
             applyAdaptation()
             DevTypingLog.write("학습", ["keys": lesson.keys, "meant": lesson.meant == .korean ? "한" : "영",
-                                      "field": fieldSlot, "bias": (session.englishBias * 100).rounded() / 100])
+                                      "field": fieldSlot, "place": place == .onlyHere ? "이 자리" : "어디서나", "bias": (session.englishBias * 100).rounded() / 100])
         }
         if let correction = effects.correction {
             // The score here leans toward what the fix said, from the next word on.

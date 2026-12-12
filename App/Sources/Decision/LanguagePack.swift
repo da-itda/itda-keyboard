@@ -90,6 +90,23 @@ struct LearnedWords {
         saveHere()
     }
 
+    /// What a word is learned as for one kind of field only, if anything.
+    func lesson(_ keys: String, onlyIn slot: String) -> InputMode? { here[slot]?[keys] }
+
+    /// Puts a word back as it was before a lesson taken straight back: for every place
+    /// (with its mixed form), or for one kind of field.
+    mutating func restore(_ keys: String, meant: InputMode?, mixed head: Int?, onlyIn slot: String?) {
+        if let slot {
+            here[slot, default: [:]][keys] = meant
+            here = here.filter { !$0.value.isEmpty }
+            saveHere()
+        } else {
+            entries[keys] = meant
+            mixed[keys] = head
+            save()
+        }
+    }
+
     /// The lessons for a field: everywhere's, then this kind of field's over them.
     func lessons(in slot: String) -> [String: InputMode] {
         entries.merging(here[slot] ?? [:]) { _, local in local }
