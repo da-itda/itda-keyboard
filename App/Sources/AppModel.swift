@@ -32,6 +32,11 @@ final class AppModel: ObservableObject {
     /// The frontmost app is one keyboard-itda stays out of: a remote desktop, a virtual
     /// machine, or one the person turned it off for.
     @Published private(set) var inExcludedApp = false
+    /// Why keyboard-itda is letting every key go by untouched just now, for the menu and the log:
+    /// another app holding secure input (a password field, a terminal reading a password), or an
+    /// excluded app in front. Nil while it follows the typing. On 2026-12-16 it stopped twice for
+    /// minutes with nothing in the log to say why, as the log itself keeps out of both.
+    @Published private(set) var restReason: String?
     /// The frontmost app, for the menu's "이 앱에서는 끄기".
     @Published private(set) var frontAppID = ""
     @Published private(set) var frontAppName = ""
@@ -247,6 +252,47 @@ final class AppModel: ObservableObject {
             SystemIndicator.apply(shown: showsSystemIndicator)
         }
     }
+    private var restWatchTimer: Timer?
+
+    /// Every second: whether keyboard-itda is resting and why; a change is logged once.
+    private func watchRest() {
+        restWatchTimer?.invalidate()
+        restWatchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRest() }
+        }
+    }
+
+    private func refreshRest() {
+        var reason: String?
+        var fields: [String: Any] = [:]
+        if IsSecureEventInputEnabled() {
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+            let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value
+            let owner = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+            let name = owner?.localizedName ?? pid.map { Self.processName($0) } ?? "?"
+            reason = "보안 입력 (\(name))"
+            fields = ["why": "보안 입력", "by": owner?.bundleIdentifier ?? name, "pid": Int(pid ?? 0)]
+        } else if monitor.isLocked {
+            reason = "화면 잠김"
+            fields = ["why": "화면 잠김"]
+        } else if inExcludedApp {
+            reason = "제외 앱 (\(frontAppName))"
+            fields = ["why": "제외 앱", "by": frontAppID]
+        }
+        guard reason != restReason else { return }
+        let was = restReason
+        restReason = reason
+        log.notice("rest: \(reason ?? "-", privacy: .public) (was \(was ?? "-", privacy: .public))")
+        if reason == nil { fields = ["why": "다시 동작", "was": was ?? ""] }
+        DevTypingLog.write("쉼", fields, always: true)
+    }
+
+    /// The command name of a process with no app (a terminal's child reading a password).
+    private static func processName(_ pid: pid_t) -> String {
+        var buffer = [CChar](repeating: 0, count: 1024)
+        return proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : "pid \(pid)"
+    }
+
     private var serviceWatchTimer: Timer?
     private var serviceWatch = CursorServiceWatch()
 
@@ -393,6 +439,7 @@ final class AppModel: ObservableObject {
     func start() {
         SystemIndicator.apply(shown: showsSystemIndicator)
         watchCursorService()
+        watchRest()
         converter.switchMethod = switchMethod
         session.learned = learned.lessons(in: fieldSlot)
         session.switchedOnce = fixCounts.switched

@@ -55,6 +55,8 @@ struct MenuPanel: View {
         if needsPermission { return ("권한 필요", .orange) }
         if model.isPaused { return ("일시정지", .gray) }
         if model.inExcludedApp { return ("이 앱에서는 꺼짐", .gray) }
+        // Secure input: macOS hands no keys to any keyboard helper until that app lets go.
+        if let reason = model.restReason, reason.hasPrefix("보안 입력") { return ("쉬는 중: \(reason)", .gray) }
         if !model.packLoaded { return ("준비 중", .yellow) }
         return ("동작 중", .green)
     }

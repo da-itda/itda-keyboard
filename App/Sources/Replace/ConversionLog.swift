@@ -114,8 +114,10 @@ enum DevTypingLog {
 
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "devTypingLog") }
 
-    static func write(_ event: String, _ fields: [String: Any]) {
-        guard isOn, !ExcludedApps.frontmostIsExcluded, !IsSecureEventInputEnabled() else { return }
+    /// `always`: written even in an excluded app or under secure input, for entries that hold no
+    /// typed text (why keyboard-itda is resting, and which app made it).
+    static func write(_ event: String, _ fields: [String: Any], always: Bool = false) {
+        guard isOn, always || (!ExcludedApps.frontmostIsExcluded && !IsSecureEventInputEnabled()) else { return }
         var entry = fields
         entry["t"] = ISO8601DateFormatter().string(from: Date())
         entry["event"] = event
