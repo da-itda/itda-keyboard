@@ -129,6 +129,23 @@ enum ScreenText {
         return attribute(focused, kAXValueAttribute) as? String
     }
 
+    /// What the focused field says about itself, for the development log when its text does
+    /// not match the keys: role, classes, selection, and lengths only, no text
+    /// (Naver Works' mail editor read "" after every word, 2026-12-18).
+    static func focusDescription() -> [String: Any] {
+        guard let focused = focusedElement() else { return ["role": "없음"] }
+        var out: [String: Any] = ["role": attribute(focused, kAXRoleAttribute) as? String ?? "?"]
+        if let classes = attribute(focused, "AXDOMClassList") as? [String] { out["classes"] = classes.joined(separator: " ") }
+        if let rangeRef = attribute(focused, kAXSelectedTextRangeAttribute), CFGetTypeID(rangeRef) == AXValueGetTypeID() {
+            var r = CFRange()
+            if AXValueGetValue(rangeRef as! AXValue, .cfRange, &r) { out["selection"] = "\(r.location),\(r.length)" }
+        }
+        if let n = attribute(focused, kAXNumberOfCharactersAttribute) as? Int { out["chars"] = n }
+        if let v = attribute(focused, kAXValueAttribute) as? String { out["valueLength"] = v.utf16.count }
+        if let line = attribute(focused, kAXInsertionPointLineNumberAttribute) as? Int { out["line"] = line }
+        return out
+    }
+
     /// nil when the field does not answer through Accessibility.
     static func textBeforeCaret(length: Int) -> String? {
         guard let focused = focusedElement(),

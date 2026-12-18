@@ -108,6 +108,11 @@ final class Converter {
         // syllable counts as on screen.
         func judge(attempt: Int) {
             let longest = plans.map(\.1.expectedOnScreen.utf16.count).max()!
+            // Nothing at all before the caret, just after a word was typed into the field, is
+            // a field that does not keep its Accessibility up to date, not a different word:
+            // Naver Works' mail editor (an iframe) answered the caret at 0,0 and the text as it
+            // was before any typing, so every word was given up (2026-12-18). Such a field is
+            // treated as one that does not answer.
             if checkScreen, !untrusted, let before = ScreenText.textBeforeCaret(length: longest) {
                 if let match = plans.first(where: { Self.shows(before, $0.1.expectedOnScreen, typedIn: $0.0) }) {
                     return carryOut(match, check: .matched)
@@ -119,8 +124,12 @@ final class Converter {
                 }
                 // What was there, for the development log only: why a field never matches
                 // (Aside's modal, 2026-11-26).
-                DevTypingLog.write("화면 확인 다름", ["read": before, "expected": plans.map(\.1.expectedOnScreen)])
-                return finish(.screenMismatch, check: .mismatched)
+                DevTypingLog.write(before.isEmpty ? "화면 읽기 비어 있음" : "화면 확인 다름",
+                                   ["read": before, "expected": plans.map(\.1.expectedOnScreen)]
+                    .merging(ScreenText.focusDescription()) { a, _ in a })
+                guard before.isEmpty else { return finish(.screenMismatch, check: .mismatched) }
+                // On as for a field with no answer: the keys, else the input source, say
+                // which mode the word was typed in.
             }
             if knownScreen, plans.count == 1 {
                 let check: ScreenText.Check = !checkScreen ? .skipped : untrusted ? .untrusted : .unsupported
