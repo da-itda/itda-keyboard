@@ -50,7 +50,7 @@ enum Entry {
                         .write(to: folder.appendingPathComponent("label-\(name).png"))
                 }
                 AppModel.shared.showcase("normal")
-                SettingsWindow.renderTabs(model: AppModel.shared, to: folder)
+                SettingsWindow.render(model: AppModel.shared, to: folder)
                 for step in 0..<4 {
                     AppModel.shared.showcase(step == 2 ? "permission" : "normal")
                     let host = NSHostingView(rootView: OnboardingView(model: AppModel.shared, finish: {}, step: step)
