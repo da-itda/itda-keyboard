@@ -20,6 +20,16 @@ enum LanguagePack {
         return decider
     }
 
+    /// Keys that are a word in both languages (collisions.tsv), where a fix keeps its
+    /// neighbours (NeighborJournal); empty if the pack has none.
+    static func collisionKeys() -> Set<String> {
+        guard let folder = try? location(),
+              let text = try? String(contentsOf: folder.appendingPathComponent("collisions.tsv"), encoding: .utf8)
+        else { return [] }
+        return Set(text.split(separator: "\n").filter { !$0.hasPrefix("#") && !$0.hasPrefix("keys\t") }
+            .compactMap { $0.split(separator: "\t").first.map(String.init) })
+    }
+
     /// Inside the app bundle; a debug build run from the source tree reads the repository's.
     private static func location() throws -> URL {
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("LangPacks/ko-en"),

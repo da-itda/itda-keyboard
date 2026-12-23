@@ -88,6 +88,13 @@ enum Collisions {
                     String(format: "%.2f", item.englishPerMillion), item.koreanKind, String(format: "%.2f", item.balance),
                     item.side, item.typedInEnglish, item.typedInKorean, item.inPack ? "yes" : "no"].joined(separator: "\t") + "\n"
         }
+        // The keys alone, for the app (LangPacks/<pair>/collisions.tsv): where a fix keeps
+        // the words around it.
+        if let list = value("--pack-list") {
+            var text = "# Keys that are a word in both languages (langpack collisions); a fix of one keeps its neighbours.\nkeys\tko\ten\n"
+            for item in items.sorted(by: { $0.keys < $1.keys }) { text += "\(item.keys)\t\(item.korean)\t\(item.english)\n" }
+            try text.write(toFile: list, atomically: true, encoding: .utf8)
+        }
         if let out = value("--out") {
             try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
             try tsv.write(toFile: (out as NSString).appendingPathComponent("collisions.tsv"), atomically: true, encoding: .utf8)

@@ -299,6 +299,8 @@ final class AppModel: ObservableObject {
     }
 
     private var restWatchTimer: Timer?
+    /// The words around a fix of keys that are a word in both languages (sms: 는 or sms).
+    let neighbors = NeighborJournal()
 
     /// Every second: whether keyboard-itda is resting and why; a change is logged once.
     private func watchRest() {
@@ -591,10 +593,12 @@ final class AppModel: ObservableObject {
                 let started = ProcessInfo.processInfo.systemUptime
                 let decider = try LanguagePack.load()
                 let completer = Completer(words: decider.koreanWords)
+                let collisionKeys = LanguagePack.collisionKeys()
                 let seconds = ProcessInfo.processInfo.systemUptime - started
                 await MainActor.run {
                     AppModel.shared.session.decider = decider
                     AppModel.shared.completer = completer
+                    AppModel.shared.neighbors.keys = collisionKeys
                     AppModel.shared.loadMyWords()
                     AppModel.shared.applyAdaptation(save: false)
                     AppModel.shared.dropLearnedNotWorthKeeping()
@@ -765,9 +769,11 @@ final class AppModel: ObservableObject {
                 learned.restore(keys, meant: last.before, mixed: last.beforeMixed, onlyIn: last.slot)
                 learnedChanged()
             } else {
-                forget(keys)
+                learned.forget(keys)
+                learnedChanged()
             }
             lastLesson = nil
+            neighbors.takenBack(keys)
             DevTypingLog.write("학습 취소", ["keys": keys])
         }
         for lesson in effects.learnedMixed {
@@ -787,6 +793,12 @@ final class AppModel: ObservableObject {
             } else {
                 lastLesson = (lesson.keys, nil, learned.entries[lesson.keys], learned.mixed[lesson.keys])
                 remember(lesson.keys, meant: lesson.meant)
+            }
+            // Its neighbours, where the keys are a word either way; not the lesson that puts a
+            // fix taken straight back as it was.
+            if !effects.forgotten.contains(lesson.keys) {
+                neighbors.fixed(keys: lesson.keys, meant: lesson.meant, line: session.line.beforeCaret,
+                                app: ScreenText.keyAppID ?? "?")
             }
             // The place leans toward what the person meant there, from now on.
             adaptation.record(slot: fieldSlot, meant: lesson.meant)
@@ -810,6 +822,7 @@ final class AppModel: ObservableObject {
                 myWordCount = completer?.personal.counts.count ?? 0
             }
             previousWord = word
+            neighbors.nextWord(keys: note.word, result: note.result, app: ScreenText.keyAppID ?? "?")
             DevTypingLog.write("단어", [
                 "screen": note.screen == .korean ? "한" : "영", "keys": note.word, "trailing": note.trailing,
                 "shown": note.shown, "result": note.result, "reason": note.reason,
@@ -1021,6 +1034,7 @@ final class AppModel: ObservableObject {
 
     func forget(_ keys: String) {
         learned.forget(keys)
+        neighbors.forget(keys)
         learnedChanged()
     }
 
@@ -1036,6 +1050,7 @@ final class AppModel: ObservableObject {
 
     func forgetLearnedWords() {
         learned.clear()
+        neighbors.clear()
         session.switchedOnce = [:]
         session.undoneOnce = [:]
         saveFixCounts()

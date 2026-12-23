@@ -171,7 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
-            MainActor.assumeIsolated { AppModel.shared.stop() }
+            MainActor.assumeIsolated {
+            AppModel.shared.neighbors.flush()
+            AppModel.shared.stop()
+        }
             exit(0)
         }
         source.resume()

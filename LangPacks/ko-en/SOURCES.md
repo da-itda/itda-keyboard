@@ -53,3 +53,7 @@ langpack score data/train-pack data/train/examples.tsv data/eval-pack data/train
 - 실제 쓰임: 한국어 GitHub 이슈 5,601개(`Tools/langdata/fetch_github_ko.sh`, 2026-11-02 검색 API)와 위키백과 덤프에서 영어 뒤에 붙은 꼬리를 세어, 세 번 이상 나온 두 글자 이상 조사·서술격 꼴을 더함. 꼬리 꼴과 개수만 쓰고 원문은 넣지 않음.
 
 만들기: `data/.venv/bin/python -I Tools/langdata/mixed_tails.py data/raw/github-ko <kowiki dump> Packages/KeyboardItdaEngine/Sources/Decision/JosaSplit.swift --out data/raw/mixed-tails.tsv --tokens data/raw/mixed-tokens.tsv` 뒤 `Tools/langdata/make_tails.py ... LangPacks/ko-en/tails.tsv`, 그다음 `langpack dictwords LangPacks/ko-en/en.dict`(꼬리로 끝나는 사전 단어는 나누지 않음).
+
+## collisions.tsv
+
+키가 두 언어 모두 단어가 되는 경우(sms 는, to 새) 277개. 위 영어 단어 목록(빌드 전 원본, wordfreq)과 `ko.words`에서 양쪽 모두 백만 단어당 0.5번 이상인 키, 그리고 영어 뒤에 띄어 쓰는 조사. 키와 두 읽기만 들어 있음. 앱은 이 키를 고칠 때만 앞뒤 단어를 이 Mac에 남긴다(`NeighborJournal`). 만들기: `langpack collisions LangPacks/ko-en --english data/raw/en/words.tsv --out docs/collisions --pack-list LangPacks/ko-en/collisions.tsv` (분석은 `docs/collisions.md`).
