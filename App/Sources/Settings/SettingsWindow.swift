@@ -182,7 +182,8 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 800)
+        // Everything shows at 800; on a smaller screen the window fits it and the page scrolls.
+        .frame(width: 500, height: min(800, (NSScreen.main?.visibleFrame.height ?? 900) - 80))
         .onAppear { model.refreshLaunchAtLogin() }
         .sheet(isPresented: $state.showsWords) {
             LearnedWordsView(model: model, close: { state.showsWords = false })
