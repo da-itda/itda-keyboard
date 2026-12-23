@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import KeyboardItdaEngine
 import os
+import ServiceManagement
 
 /// Wires the tap, the decision engine, the converter and the input sources together, and
 /// holds what the menu shows.
@@ -252,6 +253,51 @@ final class AppModel: ObservableObject {
             SystemIndicator.apply(shown: showsSystemIndicator)
         }
     }
+    /// Started when the person logs in to the Mac, as a login item (SMAppService). On by
+    /// default from the first launch of an installed copy, as the Windows version starts with
+    /// Windows: a keyboard helper that is off after a restart does nothing (user, 2026-12-23).
+    /// The person can turn it off here or in System Settings › Login Items; the toggle shows
+    /// what macOS says.
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard launchAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
+            setLaunchAtLogin(launchAtLogin)
+        }
+    }
+
+    /// macOS has it, but the person turned it off in System Settings, where only they can
+    /// turn it back on.
+    @Published private(set) var launchAtLoginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
+
+    func refreshLaunchAtLogin() {
+        let status = SMAppService.mainApp.status
+        launchAtLoginNeedsApproval = status == .requiresApproval
+        if launchAtLogin != (status == .enabled) { launchAtLogin = status == .enabled }
+    }
+
+    private func setLaunchAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            log.notice("login item \(on ? "registered" : "unregistered", privacy: .public): \(String(describing: SMAppService.mainApp.status), privacy: .public)")
+        } catch {
+            log.error("login item \(on ? "register" : "unregister", privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        }
+        refreshLaunchAtLogin()
+    }
+
+    /// Once, at the first launch of a copy installed in an Applications folder (not a build
+    /// run from the source tree): register, unless the person already said otherwise.
+    private func defaultLaunchAtLogin() {
+        guard !UserDefaults.standard.bool(forKey: "launchAtLoginDefaulted"),
+              Bundle.main.bundlePath.contains("/Applications/") else { return }
+        UserDefaults.standard.set(true, forKey: "launchAtLoginDefaulted")
+        // Never registered reads as .notFound as well as .notRegistered (build 78 asked only
+        // for the latter and did nothing, 2026-12-23).
+        let status = SMAppService.mainApp.status
+        log.notice("login item at first launch: \(String(describing: status), privacy: .public)")
+        if status != .enabled, status != .requiresApproval { setLaunchAtLogin(true) }
+    }
+
     private var restWatchTimer: Timer?
 
     /// Every second: whether keyboard-itda is resting and why; a change is logged once.
@@ -440,6 +486,7 @@ final class AppModel: ObservableObject {
         SystemIndicator.apply(shown: showsSystemIndicator)
         watchCursorService()
         watchRest()
+        defaultLaunchAtLogin()
         converter.switchMethod = switchMethod
         session.learned = learned.lessons(in: fieldSlot)
         session.switchedOnce = fixCounts.switched

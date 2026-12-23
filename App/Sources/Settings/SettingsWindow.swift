@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ServiceManagement
 
 /// The settings window's tabs: what most people change, the word lists, and the rest.
 enum SettingsTab: String, CaseIterable {
@@ -98,6 +99,21 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            Section("시작") {
+                Toggle(isOn: $model.launchAtLogin) {
+                    Text("Mac에 로그인하면 자동으로 켜기")
+                    Text("Mac을 다시 켜도 키보드잇다가 메뉴 막대에 바로 켜집니다.")
+                }
+                if model.launchAtLoginNeedsApproval {
+                    LabeledContent {
+                        Button("로그인 항목 열기") { SMAppService.openSystemSettingsLoginItems() }
+                    } label: {
+                        Text("시스템 설정에서 꺼져 있습니다")
+                        Text("시스템 설정 › 일반 › 로그인 항목에서 키보드잇다를 켜 주세요.")
+                    }
+                }
+            }
+            .onAppear { model.refreshLaunchAtLogin() }
             Section("변환") {
                 Toggle("자동 변환 (띄어쓰기에서 바로잡기)", isOn: $model.automatic)
                 Toggle("확실하면 치는 중에 바로 바꾸기", isOn: $model.switchWhileTyping)
