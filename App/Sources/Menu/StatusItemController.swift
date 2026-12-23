@@ -21,7 +21,7 @@ final class StatusItemController {
 
     private init(model: AppModel) {
         let host = NSHostingView(rootView: MenuPanel(model: model)
-            .clipShape(RoundedRectangle(cornerRadius: 12)))
+            .clipShape(RoundedRectangle(cornerRadius: 14)))
         panel = NSPanel(contentRect: CGRect(origin: .zero, size: host.fittingSize),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.contentView = host
