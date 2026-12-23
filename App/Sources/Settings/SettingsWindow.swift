@@ -67,123 +67,125 @@ extension SettingsWindow {
 }
 #endif
 
+/// Every row one shape, as macOS's own settings: a title with a grey line under it on the
+/// left, its switch, menu or button on the right, so everything lines up (user, 2026-12-23:
+/// checkboxes, indents and buttons floating at the right did not).
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: SettingsState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            conversion
-            Divider().padding(.vertical, 16)
-            words
+        Form {
+            Section {
+                Toggle(isOn: $model.automatic) {
+                    Text("자동 변환")
+                    Text("띄어쓰기에서 한/영을 잘못 놓고 친 단어 바로잡기")
+                }
+                Toggle(isOn: Binding(get: { model.switchesWhileTyping }, set: { model.switchesWhileTyping = $0 })) {
+                    Text("치는 중에 바로 바꾸기")
+                    Text("처음 몇 키로 알아채 띄어쓰기 전에 바꿈")
+                }
+                .disabled(!model.automatic)
+                Picker(selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
+                    ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.shortLabel).tag($0) }
+                } label: {
+                    Text("말풍선")
+                    Text("치는 단어를 다른 언어로 읽어 커서 옆에 보여 주기")
+                }
+                .pickerStyle(.menu)
+                Toggle(isOn: $model.showsCheck) {
+                    Text("되돌아가 확인")
+                    Text("커서를 단어 뒤로 옮기면 다른 언어로 읽어 보여 주기")
+                }
+            } header: {
+                Text("변환")
+            }
+
+            Section("자동완성") {
+                Toggle(isOn: $model.completesWords) {
+                    Text("Tab으로 한글 단어 끝내기")
+                    Text("끝낼 단어가 확실하면 말풍선에 띄우고 Tab으로 마저 침")
+                }
+                Toggle(isOn: $model.completionLearns) {
+                    Text("내가 친 단어로 더 잘 맞히기")
+                    Text("친 한글 단어를 이 Mac에만 저장 (\(model.myWordCount)개)")
+                }
+                .disabled(!model.completesWords)
+                LabeledContent {
+                    Button("지우기") { model.clearMyWords() }
+                        .disabled(model.myWordCount == 0)
+                } label: {
+                    Text("내 단어")
+                    Text("저장한 단어를 모두 지움")
+                }
+            }
+
+            Section("학습") {
+                LabeledContent {
+                    Button("목록 보기…") { state.showsWords = true }
+                } label: {
+                    Text("학습한 단어 \(model.learnedList.count)개")
+                    Text("오른쪽 ⌘로 고친 단어를 기억해 다음부터 알아서 바꿈")
+                }
+            }
+
             if !model.disabledApps.isEmpty {
-                Divider().padding(.vertical, 16)
-                disabledApps
+                Section("꺼 둔 앱") {
+                    ForEach(model.disabledApps.sorted(), id: \.self) { id in
+                        LabeledContent(AppName.of(id)) {
+                            Button("다시 켜기") { model.setDisabled(id, false) }
+                        }
+                    }
+                }
             }
+
+            Section {
+                Toggle(isOn: $model.launchAtLogin) {
+                    Text("로그인 시 열기")
+                    Text(model.launchAtLoginNeedsApproval ? "시스템 설정 › 일반 › 로그인 항목에서 꺼져 있음"
+                                                          : "Mac을 켜면 메뉴 막대에 바로 켜짐")
+                }
+                if model.launchAtLoginNeedsApproval {
+                    LabeledContent("로그인 항목") {
+                        Button("열기…") { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                }
+                LabeledContent {
+                    Button("다시 보기") { OnboardingWindow.open(model: model) }
+                } label: {
+                    Text("처음 안내")
+                    Text("입력 소스·권한 확인과 사용법")
+                }
+            } header: {
+                Text("일반")
+            } footer: {
+                Text("버전 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") (빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")) · 일시정지 ⌃⌥⌘P")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             if state.showsDevelopment {
-                Divider().padding(.vertical, 16)
-                development
+                Section("개발용") {
+                    Toggle(isOn: $model.devTypingLog) {
+                        Text("입력 기록")
+                        Text("치는 단어와 판정·변환 결과를 이 Mac에 저장")
+                    }
+                    LabeledContent("기록 파일") {
+                        HStack {
+                            Button("폴더 열기") {
+                                try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
+                                NSWorkspace.shared.open(ConversionLog.folder)
+                            }
+                            Button("지우기") { DevTypingLog.delete() }
+                        }
+                    }
+                }
             }
-            Divider().padding(.vertical, 16)
-            footer
         }
-        .toggleStyle(.checkbox)
-        .padding(22)
-        .frame(width: 460, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+        .formStyle(.grouped)
+        .frame(width: 500, height: 800)
         .onAppear { model.refreshLaunchAtLogin() }
         .sheet(isPresented: $state.showsWords) {
             LearnedWordsView(model: model, close: { state.showsWords = false })
-        }
-    }
-
-    private var conversion: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("변환").font(.headline)
-            Text("한/영을 잘못 놓고 친 단어를 알아서 바로잡습니다. 놓친 단어는 오른쪽 ⌘로 고칩니다.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 4)
-            Toggle("띄어쓰기에서 잘못 친 단어 바로잡기", isOn: $model.automatic)
-            Toggle("치는 중에 바로 바꾸기",
-                   isOn: Binding(get: { model.switchesWhileTyping }, set: { model.switchesWhileTyping = $0 }))
-                .disabled(!model.automatic)
-                .padding(.leading, 20)
-            Picker("말풍선", selection: Binding(get: { model.previewMode }, set: { model.previewMode = $0 })) {
-                ForEach(AppModel.PreviewMode.allCases, id: \.self) { Text($0.shortLabel).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            Toggle("한글 단어를 Tab으로 끝내기 (자동완성)", isOn: $model.completesWords)
-            // Words typed, kept on this Mac: the person's to keep or delete.
-            HStack {
-                Toggle("내가 친 단어로 더 잘 맞히기", isOn: $model.completionLearns)
-                    .disabled(!model.completesWords)
-                Spacer()
-                Button("내 단어 지우기") { model.clearMyWords() }
-                    .disabled(model.myWordCount == 0)
-            }
-            .padding(.leading, 20)
-            Toggle("커서를 단어 뒤로 옮기면 다른 언어로 읽어 보여 주기", isOn: $model.showsCheck)
-        }
-    }
-
-    private var words: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("학습한 단어").font(.headline)
-            HStack {
-                Text("오른쪽 ⌘로 고친 단어 \(model.learnedList.count)개를 기억해 다음부터 알아서 바꿉니다.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("목록 보기…") { state.showsWords = true }
-            }
-        }
-    }
-
-    private var disabledApps: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("꺼 둔 앱").font(.headline)
-            ForEach(model.disabledApps.sorted(), id: \.self) { id in
-                HStack {
-                    Text(AppName.of(id))
-                    Spacer()
-                    Button("다시 켜기") { model.setDisabled(id, false) }
-                }
-            }
-        }
-    }
-
-    private var development: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("개발용").font(.headline)
-            Toggle("치는 단어와 판정·변환 결과를 이 Mac에 저장", isOn: $model.devTypingLog)
-            HStack {
-                Button("폴더 열기") {
-                    try? FileManager.default.createDirectory(at: ConversionLog.folder, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(ConversionLog.folder)
-                }
-                Button("입력 기록 지우기") { DevTypingLog.delete() }
-            }
-        }
-    }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Toggle("로그인 시 열기", isOn: $model.launchAtLogin)
-                Spacer()
-                Button("처음 안내 다시 보기") { OnboardingWindow.open(model: model) }
-            }
-            if model.launchAtLoginNeedsApproval {
-                HStack {
-                    Text("시스템 설정에서 꺼져 있습니다.").font(.caption).foregroundStyle(.secondary)
-                    Button("로그인 항목 열기…") { SMAppService.openSystemSettingsLoginItems() }
-                        .buttonStyle(.link).font(.caption)
-                }
-            }
-            Text("버전 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") (빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")) · 일시정지 ⌃⌥⌘P")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
