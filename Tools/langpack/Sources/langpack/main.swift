@@ -373,6 +373,8 @@ case "mixed":
     try Mixed.main(arguments: arguments)
 case "replay":
     try Replay.main(arguments: arguments)
+case "collisions":
+    try Collisions.main(arguments: arguments)
 case "slip":
     // langpack slip <pack> words…  — the Korean word each is one slip from, if any.
     let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
