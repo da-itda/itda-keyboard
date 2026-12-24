@@ -49,6 +49,13 @@ public struct Decider: Sendable {
         /// A broken word on a Korean screen one slip from a Korean word this common is that
         /// word mistyped, left as typed (`koreanSlip`).
         public var slipKorean = 30.0
+        /// An English head and a particle that are together a Korean word one key off (햇을,
+        /// got을) stay Korean when the keys favour Korean by this much (slack도 is 0.27).
+        public var typoWithParticle = 0.8
+        /// Keys in no list that still read as syllables are English only past this margin:
+        /// Korean with several slips scores 1.6–4.6 (`langpack judge` on real typing, 2026-12-24).
+        /// Of 678 program names, 81% still convert after Korean at 4.5, 78% at 5, 89% without it.
+        public var slipsMargin = 4.5
 
         public init() {}
     }
@@ -251,6 +258,9 @@ public struct Decider: Sendable {
         if screen == .korean, learned[word.lowercased()] == nil, Self.isKoreanChat(word), !readsAsEnglish(word, trailing: trailing) {
             return Verdict(plan: nil, reason: .chat, margin: 0)
         }
+        if screen == .korean, learned[word.lowercased()] == nil, shiftSlip(of: word) != nil {
+            return Verdict(plan: nil, reason: .koreanTypo, margin: 0)
+        }
         if learned[word.lowercased()] == nil, let plan = tokenPlan(word: word, trailing: trailing, screen: screen) {
             return Verdict(plan: plan, reason: .token, margin: 0)
         }
@@ -371,6 +381,12 @@ public struct Decider: Sendable {
             let evidence = englishEvidence(split.head)
             // A slip reading is a mistake; a listed head with a particle (ssh에, not 노에 with a
             // key doubled) none, so a head in use beats it. Not two keys: ㅊㅇ가 is no cd가.
+            // Two keys and a particle, one key off a common Korean word: ㅐㄴ가 is 내가, not os가.
+            if screen == .korean, split.head.count == 2, split.head.allSatisfy(\.isLowercase), !isNamed(split.head),
+               englishWords.count(split.head) < thresholds.commonEnglish * 5, previousWasKorean != false, let meant = koreanSlip(of: String(piece)),
+               self.koreanCount(meant) >= thresholds.commonKorean * 10 {
+                return verdict(false, .koreanTypo)
+            }
             if evidence == .known, !koreanTypo() || isSurelyEnglish(split.head)
                 || split.head.count >= 3 && englishWords.count(split.head.lowercased()) >= thresholds.commonEnglish / 2 {
                 return verdict(true, .particle)
@@ -392,7 +408,10 @@ public struct Decider: Sendable {
            koreanCount < thresholds.commonKorean,
            let split = preferredSplit(String(piece), afterDigit: afterDigit),
            split.head.count >= thresholds.minimumKeys, englishEvidence(split.head) == .known,
-           screen == .english || englishMargin(split.head) > thresholds.withWord {
+           screen == .english || englishMargin(split.head) > thresholds.withWord,
+           // A Korean word one key off whose first keys happen to be English: 햇을 is 했을,
+           // not got을. English that is no chance of three keys (form을, cps를) is still split.
+           !(koreanTypo() && margin > thresholds.typoWithParticle && !isNoChance(split.head)) {
             splitParticle = true
             splitHead = split.head.count
             return verdict(true, .particle)
@@ -445,6 +464,13 @@ public struct Decider: Sendable {
             // Shift on a key it changes (ㄲ, ㅖ) in syllables that all hold: typed for
             // Korean, the Shift held a moment long (RPthr is 계속).
             let koreanShift = piece.contains { "QWERTOP".contains($0) } && !broken
+            // Several slips at once: no one-key slip finds the word, but it still reads as syllables.
+            if english < thresholds.knownEnglish, previousWasKorean != false, !englishCapital,
+               margin > -thresholds.slipsMargin, Self.holdsTogether(koreanForm), !startsWithEnglishWord(englishForm),
+               // npm을, json에서: a listed head with a particle is no slip.
+               !(plan()?.insert.contains(where: { !$0.isASCII && $0.isLetter }) ?? false) {
+                return verdict(false, .koreanTypo)
+            }
             if margin < -thresholds.withoutWord, !(rareInKorean && broken), !koreanShift || english >= thresholds.knownEnglish {
                 return verdict(!koreanTypo(), koreanTypo() ? .koreanTypo : .keyPattern)
             }
@@ -861,6 +887,26 @@ public struct Decider: Sendable {
             && englishWords.count(form) < thresholds.commonEnglish && koreanSlip(of: piece) != nil
     }
 
+    /// A name made on a common English word of five letters or more (ghost in ghostty).
+    func startsWithEnglishWord(_ form: String) -> Bool {
+        form.count > 5 && (5..<form.count).contains { englishWords.count(String(form.prefix($0))) >= thresholds.commonEnglish }
+    }
+
+    /// A name whatever the keys look like: taught, a program's, or a command.
+    func isNamed(_ head: String) -> Bool {
+        let form = head.lowercased()
+        return learned[form] == .english || fixedEnglish.contains(form) || terminalCommands.contains(form)
+    }
+
+    /// English before a particle that a Korean slip seldom makes: a name, a common word of
+    /// four letters or more, or an abbreviation in use (no vowel: cps, sns). Three keys with a
+    /// vowel are half a Korean syllable or two too often (got, fur, fir).
+    func isNoChance(_ head: String) -> Bool {
+        let form = head.lowercased()
+        return isNamed(head) || englishWords.count(form) >= thresholds.commonEnglish
+            && (form.count >= 4 || !form.contains(where: { "aeiouy".contains($0) }))
+    }
+
     /// English for sure whatever the keys look like: taught, a program's name, a command
     /// of three keys or more (ssh에 is no 노에 typo), common, or an abbreviation in capitals.
     func isSurelyEnglish(_ head: String) -> Bool {
@@ -895,7 +941,7 @@ public struct Decider: Sendable {
         // has others (IgE), and common English may have one (iPhone).
         if head.contains(where: { "QWERTOP".contains($0) }), head.first?.isLowercase == true,
            !head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }),
-           englishWords.count(form) < thresholds.commonEnglish { return .none }
+           head != "kW", form.count < 4 || englishWords.count(form) < thresholds.commonEnglish { return .none }
         if englishWords.count(form) >= thresholds.knownEnglish { return .known }
         // An acronym (FM, DJ) is English by its capitals, whatever the lists say.
         if head.contains(where: { $0.isUppercase && !"QWERTOP".contains($0) }) { return .known }

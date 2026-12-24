@@ -4,7 +4,7 @@
 /// and the word itself leave no doubt, and it teaches nothing.
 ///
 /// Until 2026-12-24 such a word was never converted: it and the words typed again after a
-/// conversion were a ninth of all words and nearly half of the fixes by hand.
+/// conversion were a ninth of all words and two thirds of the finished words changed by hand.
 extension Decider {
     /// - Parameter before: the line up to the word.
     /// - Returns: nil to leave the word as typed.

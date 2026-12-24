@@ -291,4 +291,25 @@ struct DeciderTests {
             #expect(result == meant, "\(keys) → \(result)")
         }
     }
+
+    /// Real use, 2026-10 to 2026-12: Korean slips that were made English and typed again.
+    @Test func koreanWithSeveralSlipsIsLeftAsTyped() throws {
+        let decider = try #require(Self.decider)
+        for (keys, meant) in [("dksgdmFrkdy", "않을까요, Shift a key early"), ("akFTmadms", "말씀은, Shift held long"),
+                              ("whwkdslARptj", "조장님께서"), ("goTrnsdy", "했군요"),
+                              ("gotdmf", "했을, not got을"), ("furgkehfhr", "입력하도록, not fur하도록"), ("smwdptj", "늦어서"),
+                              ("rfmto", "그래서"), ("djtqskey", "없나요"), ("vysugs", "표현"), ("vlgfy", "필요"), ("ehlasue", "됩니다")] {
+            let verdict = decider.verdict(word: keys, trailing: " ", screen: .korean, previousWasKorean: true)
+            #expect(verdict.plan == nil, "\(keys) (\(meant)) → \(verdict.plan?.insert ?? "")")
+        }
+        // English that falls apart into jamo, a name on an English word, a listed head and a particle.
+        for (keys, meant) in [("cluade", "cluade "), ("herdr", "herdr "), ("ghostty", "ghostty "), ("jsondmf", "json을 "),
+                              ("npmfmf", "npm를 "), ("cpsfmf", "cps를 "), ("formdmf", "form을 "), ("slackeh", "slack도 "),
+                              ("iPhone", "iPhone ")] {
+            let verdict = decider.verdict(word: keys, trailing: " ", screen: .korean, previousWasKorean: true)
+            let shown = TypingSession.reading(keys, .korean) + " "
+            let result = verdict.plan.map { String(shown.dropLast($0.deleteCount)) + $0.insert } ?? shown
+            #expect(result == meant, "\(keys) → \(result)")
+        }
+    }
 }

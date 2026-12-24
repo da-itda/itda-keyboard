@@ -353,7 +353,7 @@ struct TypingSessionTests {
     }
 
     /// Real use (2026-12): words put into the middle of a line, or typed with no space, were
-    /// never converted and made a third of the fixes by hand.
+    /// never converted and made half of the finished words changed by hand.
     @Test func aWordTypedOnToLettersIsConvertedWhenSure() throws {
         for (line, word, meant) in [("필드가", "disable", "disable"), ("카테고리의", "icon", "icon"), ("맞춰", "group", "group"),
                                     ("있는", "nfc", "nfc"), ("그렇지만", "fast", "fast")] {
@@ -707,6 +707,17 @@ struct TypingSessionTests {
         // 먀오야오어족( : the word before the bracket converts.
         let conversions = type("aidhdidhdjwhr(", &session, mode: .english, at: &time)
         #expect(conversions.first?.choices.first?.plan.insert == "먀오야오어족(")
+    }
+
+    /// The space came a key early: 못한 것 typed ahtgksr jt is no jt. The same keys after a
+    /// whole word are English.
+    @Test func aSpaceOneKeyEarlyIsNoEnglish() throws {
+        for (typed, line) in [("ahtgksr jt ", "못한ㄱ ㅓㅅ "), ("ahtgks jt ", "못한 jt "), ("ahtgksr ui ", "못한ㄱ ui ")] {
+            var session = try session()
+            var time = 0.0
+            _ = type(typed, &session, mode: .korean, at: &time)
+            #expect(session.line.text == line, "\(typed)")
+        }
     }
 
     @Test func goingBackOverBracketsInATerminal() throws {

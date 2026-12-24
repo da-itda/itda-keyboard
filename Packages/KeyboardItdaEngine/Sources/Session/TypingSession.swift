@@ -529,9 +529,14 @@ public struct TypingSession: Sendable {
                                 line: line.text)
             return effects
         }
-        let verdict = joined ?? decider.verdict(word: word, trailing: trailing, screen: screen,
+        var verdict = joined ?? decider.verdict(word: word, trailing: trailing, screen: screen,
                                                 previousWasKorean: previousWasKorean, inTerminal: inTerminal,
                                                 afterClosing: wordAfterClosing)
+        // 못한ㄱ ㅓㅅ: the rest of 것 after a space one key early, no jt.
+        if screen == .korean, verdict.plan != nil, verdict.reason != .learned, !startedOnLetters,
+           decider.spaceCameEarly(before: line.beforeCaret, word: word) {
+            verdict = .init(plan: nil, reason: .koreanTypo, margin: verdict.margin)
+        }
         let shown = Self.reading(word, screen)
         var plan = verdict.plan
         var reason = (joined == nil ? "" : "이어 친 단어+") + verdict.reason.rawValue
