@@ -196,6 +196,8 @@ public struct TypingSession: Sendable {
         let plan: ReplacementPlan
         let typedCount: Int
         let at: Double
+        /// Typed on to letters on screen: taken back, it teaches nothing.
+        var joined = false
     }
 
     private var lastAutomatic: Automatic?
@@ -424,7 +426,8 @@ public struct TypingSession: Sendable {
             decider.learnedMixed = learnedMixed
             if decider.verdict(word: word, trailing: trailing, screen: screen, previousWasKorean: before,
                                inTerminal: inTerminal).plan != nil,
-               let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2 {
+               let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2,
+               !Self.saysNothing(piece, as: screen) {
                 effects.learned.append(learn(piece.lowercased(), meant: screen))
                 effects.fix = settledFix(piece.lowercased(), as: screen, length: shownWord.count)
             }
@@ -438,7 +441,8 @@ public struct TypingSession: Sendable {
             keptByPerson = false
             line.type(shownWord + trailing)
             previousWasKorean = screen == .korean
-            if let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2 {
+            if let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2,
+               !Self.saysNothing(piece, as: screen) {
                 effects.learned.append(learn(piece.lowercased(), meant: screen))
                 effects.fix = settledFix(piece.lowercased(), as: screen, length: shownWord.count)
             }
@@ -472,19 +476,28 @@ public struct TypingSession: Sendable {
             }
             self.editing = nil
         }
+        decider.learned = learned
+        decider.learnedMixed = learnedMixed
+        // Typed on to letters on screen, and sure all the same: judged by what stands before it.
+        let joined = startedOnLetters && !gluedOn && wasEditing?.keys != word.lowercased()
+            && !(line.afterCaret.first?.isLetter ?? false)
+            ? decider.joinedVerdict(word: word, trailing: trailing, before: line.beforeCaret, screen: screen) : nil
         // Gone back over a conversion, then a different word typed whole in the mode it left
         // (gowntpdy for 해주세요 after gonwtpdy): the mode was the session's, not the person's,
         // so a word sure to be the other language is converted as any.
         let typedOverSwitch = wasEditing.map { editing in
             !startedOnLetters && wordIsWhole && editing.keys != word.lowercased()
                 && { () -> Bool in
-                    decider.learned = learned
                     let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
                                                   previousWasKorean: previousWasKorean, inTerminal: inTerminal)
-                    return verdict.plan != nil && [.commonWord, .knownWord, .learned].contains(verdict.reason)
+                    guard let plan = verdict.plan else { return false }
+                    // Korean in the English mode the conversion left: that mode was never the
+                    // person's (ia, then 일러스트 typed dlffjtmxm), so any reason will do.
+                    return [.commonWord, .knownWord, .learned].contains(verdict.reason)
+                        || (screen == .english && editing.screen == .korean && plan.target == .korean)
                 }()
         } ?? false
-        if let editing = wasEditing, !gluedOn, !typedOverSwitch {
+        if let editing = wasEditing, !gluedOn, !typedOverSwitch, joined == nil {
             // Going back over a conversion: leave this word as typed. Typing the original
             // keys again says the conversion was wrong.
             line.type(Self.reading(word, screen) + trailing)
@@ -493,7 +506,7 @@ public struct TypingSession: Sendable {
             // Never jamo kept as Korean (ㅕㄴㄷㄱ들이): typed again, that was trying it once more.
             let retyped = keys == editing.keys && screen == editing.screen
                 && !(screen == .korean && Self.reading(word, screen).contains(where: ManualConversion.isLoneJamo))
-            if retyped {
+            if retyped, lastAutomatic?.joined != true {
                 effects.learned.append(learn(editing.keys, meant: editing.screen))
                 effects.fix = settledFix(editing.keys, as: editing.screen, length: Self.reading(word, screen).count)
             }
@@ -506,7 +519,7 @@ public struct TypingSession: Sendable {
         // Typed on to letters on screen: the rest of a word whose start the session never saw
         // (셨다는 after 르, 께요 after 드릴), no word to judge. Left as typed; the switch still
         // takes it.
-        if startedOnLetters, !gluedOn {
+        if startedOnLetters, !gluedOn, joined == nil {
             let shown = Self.reading(word, screen)
             lastContinued = word
             line.type(shown + trailing)
@@ -516,14 +529,12 @@ public struct TypingSession: Sendable {
                                 line: line.text)
             return effects
         }
-        decider.learned = learned
-        decider.learnedMixed = learnedMixed
-        let verdict = decider.verdict(word: word, trailing: trailing, screen: screen,
-                                      previousWasKorean: previousWasKorean, inTerminal: inTerminal,
-                                      afterClosing: wordAfterClosing)
+        let verdict = joined ?? decider.verdict(word: word, trailing: trailing, screen: screen,
+                                                previousWasKorean: previousWasKorean, inTerminal: inTerminal,
+                                                afterClosing: wordAfterClosing)
         let shown = Self.reading(word, screen)
         var plan = verdict.plan
-        var reason = verdict.reason.rawValue
+        var reason = (joined == nil ? "" : "이어 친 단어+") + verdict.reason.rawValue
         // Switched while typed: the space decides as if it had not been, from the mode the
         // word was started in (iterm보다, macOS용으로 typed in Korean mode), and the screen
         // is brought to that. Never flipped back whole: the switch said otherwise.
@@ -594,7 +605,7 @@ public struct TypingSession: Sendable {
         let conversion = makeConversion(.automatic, [Choice(screen: screen, plan: plan)], knownScreen: false)
         // Recorded now, not when it is done: a Backspace may come first.
         lastAutomatic = Automatic(id: conversion.id, word: word, trailing: trailing, screen: screen, plan: plan,
-                                  typedCount: typedCount, at: now)
+                                  typedCount: typedCount, at: now, joined: joined != nil)
         if let started = switchedFrom, plan.deleteCount <= shown.count + trailing.count {
             let fixed = String((shown + trailing).dropLast(plan.deleteCount)) + plan.insert
             recordSwitchWhileTyped(word, trailing, from: started, shown: fixed, target: plan.target, at: now,
@@ -898,7 +909,7 @@ public struct TypingSession: Sendable {
         case .undo:
             guard let last = pendingUndo.removeValue(forKey: conversion.id), let carried else { return effects }
             line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
-            if let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing) {
+            if !last.joined, let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing) {
                 let keys = piece.lowercased()
                 if keys.count >= 2 {
                     effects.fix = .init(keys: keys, from: .language(carried.screen), form: .language(last.screen),
@@ -1058,6 +1069,15 @@ public struct TypingSession: Sendable {
     /// but its 유 is "you" in a chat (롱 에즈 유), so learned everywhere it would turn that to db.
     public func learnsOnlyHere(_ keys: String, meant: InputMode) -> Bool {
         keys.count <= 2 && isCommon(keys, convertedTo: meant == .english ? .korean : .english)
+    }
+
+    /// Broken Korean that no one writes (츠ㅛㅏ for cmyk): the switch pressed once too often,
+    /// never learned. Jamo of a chat (ㅇㅋ, ㅠㅠ) are written so.
+    public static func saysNothing(_ keys: some StringProtocol, as meant: InputMode) -> Bool {
+        guard meant == .korean, let strokes = KeyStroke.keys(typed: keys) else { return false }
+        let reading = TwoSetKorean.compose(strokes)
+        return reading.contains(where: ManualConversion.isLoneJamo) && !Decider.isKoreanChat(String(keys))
+            && !reading.allSatisfy { ManualConversion.isLoneJamo($0) && !Decider.isVowelJamo($0) }
     }
 
     /// Whether a fix by hand turned the word into something worth learning: Korean with no

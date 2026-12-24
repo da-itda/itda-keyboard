@@ -906,6 +906,11 @@ final class AppModel: ObservableObject {
                                       let to = plan.insert.trimmingCharacters(in: .whitespaces)
                                       if !to.isEmpty || !from.isEmpty { self.lastFix = (from, to, record.kind) }
                                   }
+                                  // A field that says nothing: what it is, to tell a text field
+                                  // from a place where letters are commands (no text).
+                                  if record.screenCheck == .unsupported, DevTypingLog.isOn {
+                                      DevTypingLog.write("답하지 않는 칸", ScreenText.focusDescription())
+                                  }
                                   DevTypingLog.write("변환", [
                                       "kind": record.kind, "result": record.result.rawValue,
                                       "direction": record.direction, "deleted": record.deleteCount,

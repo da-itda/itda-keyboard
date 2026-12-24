@@ -329,6 +329,103 @@ struct TypingSessionTests {
         #expect(switched.effects.learned.isEmpty)
     }
 
+    /// `text` on screen, the caret right after it: typed in its own mode with a space, and
+    /// the space taken back.
+    private func stand(_ text: String, in session: inout TypingSession, at time: inout Double) throws {
+        let korean = TwoSetKorean.decompose(text)?.typedText
+        let automatic = session.automatic
+        session.automatic = false
+        _ = type((korean ?? text) + " ", &session, mode: korean == nil ? .english : .korean, at: &time)
+        keys([.backspace], &session, mode: korean == nil ? .english : .korean, at: &time)
+        session.automatic = automatic
+        #expect(session.line.beforeCaret == text)
+    }
+
+    /// What the word typed straight after `line` becomes at the space, or nil when left.
+    private func joined(_ word: String, after line: String, mode: InputMode) throws -> String? {
+        var session = try session()
+        var time = 0.0
+        try stand(line, in: &session, at: &time)
+        let result = type(word + " ", &session, mode: mode, at: &time).last?.choices.first?.plan
+        if let result { #expect(result.deleteCount <= TypingSession.reading(word, mode).count + 1, "\(line)|\(word): \(result)") }
+        return result.map { String((TypingSession.reading(word, mode) + " ").dropLast($0.deleteCount)) + $0.insert }?
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Real use (2026-12): words put into the middle of a line, or typed with no space, were
+    /// never converted and made a third of the fixes by hand.
+    @Test func aWordTypedOnToLettersIsConvertedWhenSure() throws {
+        for (line, word, meant) in [("필드가", "disable", "disable"), ("카테고리의", "icon", "icon"), ("맞춰", "group", "group"),
+                                    ("있는", "nfc", "nfc"), ("그렇지만", "fast", "fast")] {
+            #expect(try joined(word, after: line, mode: .korean) == meant, "\(line)|\(word)")
+        }
+        for (line, word, meant) in [("cli", "fmf", "를"), ("ux", "fh", "로"), ("진행", "dmf", "을"), ("버전", "dl", "이"),
+                                    ("40px", "dml", "의"), ("g", "gkskfmf", "하나를"), ("b", "dksdmfh", "안으로"),
+                                    ("bible", "maindptj", "main에서")] {
+            #expect(try joined(word, after: line, mode: .english) == meant, "\(line)|\(word)")
+        }
+    }
+
+    /// Parts of words stay: the end of a Korean word (관|련 is no fus), a slip (입력허|ㅈ지 is no
+    /// wwl), the end of an English word (wo|rk is no wo가).
+    @Test func partOfAWordTypedOnToLettersStays() throws {
+        for (line, word) in [("관", "fus"), ("이해", "furrhk"), ("입력허", "wwl"), ("이슈가", "ssn"), ("사용했다는", "ego"),
+                             ("어", "fuqekrh"), ("드릴", "Rpdy")] {
+            #expect(try joined(word, after: line, mode: .korean) == nil, "\(line)|\(word)")
+        }
+        for (line, word) in [("wo", "rk"), ("New Yo", "rk"), ("di", "sk"), ("hi", "gh"), ("ta", "sk"), ("dev", "elop"),
+                             ("back", "end"), ("thro", "ugh")] {
+            #expect(try joined(word, after: line, mode: .english) == nil, "\(line)|\(word)")
+        }
+    }
+
+    /// Taken back, such a word teaches nothing: it was part of what stands before it.
+    @Test func aWordTypedOnToLettersTeachesNothing() throws {
+        var session = try session()
+        var time = 0.0
+        try stand("필드가", in: &session, at: &time)
+        #expect(type("disable ", &session, mode: .korean, at: &time).count == 1)
+        let undo = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
+        let effects = session.finished(undo, carried: undo.choices.first)
+        #expect(effects.learned.isEmpty && effects.fix == nil)
+        #expect(session.undoneOnce.isEmpty)
+    }
+
+    /// Real use (2026-12): a slip turned English (nq of 부분은), erased and the word typed again
+    /// right, in the English mode the conversion had left: it stayed qnqnsdms.
+    @Test func koreanTypedAgainAfterASlipTurnedEnglishIsConverted() throws {
+        for (word, meant) in [("qnqnsdms", "부분은"), ("dkdlvhs", "아이폰"), ("dlffjtmxm", "일러스트")] {
+            var session = try session()
+            var time = 0.0
+            #expect(type("apple ", &session, mode: .korean, at: &time).count == 1)
+            keys(Array(repeating: .backspace, count: 6), &session, mode: .english, at: &time)
+            let again = type(word + " ", &session, mode: .english, at: &time)
+            #expect(again.first?.choices.first?.plan.insert == meant + " ", "\(word)")
+        }
+        // English typed again in that mode stays English.
+        var session = try session()
+        var time = 0.0
+        #expect(type("apple ", &session, mode: .korean, at: &time).count == 1)
+        keys(Array(repeating: .backspace, count: 6), &session, mode: .english, at: &time)
+        #expect(type("orange ", &session, mode: .english, at: &time).isEmpty)
+    }
+
+    /// Real use (2026-12-22): cmyk switched once too often stood as 츠ㅛㅏ at the space, was
+    /// learned so, and came out wrong three times that day.
+    @Test func brokenKoreanIsNotLearned() throws {
+        #expect(TypingSession.saysNothing("cmyk", as: .korean))
+        #expect(!TypingSession.saysNothing("cmyk", as: .english))
+        for keys in ["dhk", "rltk", "dkssud", "dz", "gg", "bb"] { #expect(!TypingSession.saysNothing(keys, as: .korean), "\(keys)") }
+        var session = try session()
+        var time = 0.0
+        _ = type("cmyk", &session, mode: .english, at: &time)
+        let press = try #require(session.switchPressed(at: time + 0.3, inTerminal: true) { nil }.conversion)
+        _ = session.finished(press, carried: press.choices.first { $0.screen == .english })
+        time += 0.5
+        let effects = session.key(.boundary(" "), screen: .korean, inTerminal: true, at: time)
+        #expect(effects.learned.isEmpty && session.learned["cmyk"] == nil)
+    }
+
     /// Real use (2026-11-11): an id with a digit typed in Korean mode, ㅇㅁ3ㅗㅕㅜㅜㅛ, and the
     /// switch: only ㅗㅕㅜㅜㅛ changed. The digit stays and the letters on both sides flip.
     @Test func theSwitchFlipsLettersOnBothSidesOfADigit() throws {
