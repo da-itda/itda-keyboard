@@ -1,6 +1,26 @@
 public enum InputMode: Sendable, Equatable {
     case korean
     case english
+
+    /// The language's name in every file the app keeps (learned.json, neighbors.jsonl).
+    /// Records name the language, not one side of a pair, so they still read right with more
+    /// languages than two (docs/lessons.md §4).
+    public var name: String {
+        switch self {
+        case .korean: "korean"
+        case .english: "english"
+        }
+    }
+
+    /// nil for a language this version does not know: such a record is left out, never read
+    /// as English.
+    public init?(name: String) {
+        switch name {
+        case "korean": self = .korean
+        case "english": self = .english
+        default: return nil
+        }
+    }
 }
 
 /// What to do on screen: delete `deleteCount` characters before the caret (they should

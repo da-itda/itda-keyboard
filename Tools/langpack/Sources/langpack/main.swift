@@ -375,6 +375,8 @@ case "replay":
     try Replay.main(arguments: arguments)
 case "collisions":
     try Collisions.main(arguments: arguments)
+case "review":
+    try Review.main(arguments: arguments)
 case "layouts":
     try Layouts.main(arguments: arguments)
 case "slip":

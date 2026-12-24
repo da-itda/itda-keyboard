@@ -14,7 +14,7 @@ final class NeighborJournal {
     struct Entry: Codable {
         var t: String
         let keys: String
-        /// 한 or 영: what the person fixed it into.
+        /// The language the person fixed it into, by name (InputMode.name).
         let meant: String
         /// Up to two words before it, nearest last.
         let before: [String]
@@ -47,7 +47,7 @@ final class NeighborJournal {
         // The same word, quotes and brackets aside: 쓸때는 before 는 is a neighbour, not it.
         let marks = CharacterSet.punctuationCharacters.union(.symbols)
         if let last = words.last, readings.contains(last.lowercased().trimmingCharacters(in: marks)) { words.removeLast() }
-        pending = Entry(t: ISO8601DateFormatter().string(from: Date()), keys: keys, meant: meant == .korean ? "한" : "영",
+        pending = Entry(t: ISO8601DateFormatter().string(from: Date()), keys: keys, meant: meant.name,
                         before: Array(words.suffix(2)), after: nil, app: app)
         ownNoteSeen = false
         // Nothing typed after it for a while: kept without a next word.

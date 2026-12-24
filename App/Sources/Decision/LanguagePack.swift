@@ -69,7 +69,7 @@ struct LearnedWords {
             if language.hasPrefix("mixed:") {
                 if let head = Int(language.dropFirst(6)) { words.mixed[keys] = head }
             } else {
-                words.entries[keys] = language == "korean" ? .korean : .english
+                words.entries[keys] = InputMode(name: language)
             }
         }
         return words
@@ -92,7 +92,7 @@ struct LearnedWords {
         guard let data = try? Data(contentsOf: Self.hereFile),
               let stored = try? JSONDecoder().decode([String: [String: String]].self, from: data)
         else { return }
-        here = stored.mapValues { $0.mapValues { $0 == "korean" ? .korean : .english } }
+        here = stored.mapValues { $0.compactMapValues(InputMode.init(name:)) }
     }
 
     mutating func learn(_ keys: String, meant: InputMode, onlyIn slot: String) {
@@ -123,7 +123,7 @@ struct LearnedWords {
     }
 
     private func saveHere() {
-        let stored = here.mapValues { $0.mapValues { $0 == .korean ? "korean" : "english" } }
+        let stored = here.mapValues { $0.mapValues(\.name) }
         try? JSONEncoder().encode(stored).write(to: Self.hereFile, options: .atomic)
     }
 
@@ -153,7 +153,7 @@ struct LearnedWords {
     }
 
     private func save() {
-        var stored = entries.mapValues { $0 == .korean ? "korean" : "english" }
+        var stored = entries.mapValues(\.name)
         for (keys, head) in mixed { stored[keys] = "mixed:\(head)" }
         do {
             try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(),
