@@ -127,6 +127,27 @@ struct LearnedWords {
         try? JSONEncoder().encode(stored).write(to: Self.hereFile, options: .atomic)
     }
 
+    /// All of it, as the daily review reads and writes it.
+    var lessons: DailyReview.Lessons {
+        get {
+            var all = DailyReview.Lessons(everywhere: entries.mapValues { .language($0) },
+                                          here: here.mapValues { $0.mapValues { .language($0) } })
+            for (keys, head) in mixed { all.everywhere[keys] = .mixed(headKeys: head) }
+            return all
+        }
+        set {
+            func languages(_ forms: [String: DailyReview.Form]) -> [String: InputMode] {
+                forms.compactMapValues { if case .language(let language) = $0 { language } else { nil } }
+            }
+            entries = languages(newValue.everywhere)
+            mixed = newValue.everywhere.compactMapValues { if case .mixed(let head) = $0 { head } else { nil } }
+            // English with Korean after it is kept for every place only.
+            here = newValue.here.mapValues(languages).filter { !$0.value.isEmpty }
+            save()
+            saveHere()
+        }
+    }
+
     mutating func learnMixed(_ keys: String, headKeys: Int) {
         mixed[keys] = headKeys
         entries[keys] = nil
@@ -161,33 +182,6 @@ struct LearnedWords {
             try JSONEncoder().encode(stored).write(to: Self.file, options: .atomic)
         } catch {
             // Losing a lesson must never stop typing.
-        }
-    }
-}
-
-/// How often each word was fixed by hand without being learned yet: a word common the
-/// other way (db shows as 유, ro as 개) is learned on its second fix, which may come days
-/// later and after a restart. Kept next to learned.json, cleared with it.
-struct FixCounts: Codable, Equatable {
-    var switched: [String: Int] = [:]
-    var undone: [String: Int] = [:]
-
-    static let file = LearnedWords.file.deletingLastPathComponent().appendingPathComponent("fixed-once.json")
-
-    static func load() -> FixCounts {
-        guard let data = try? Data(contentsOf: file),
-              let counts = try? JSONDecoder().decode(FixCounts.self, from: data)
-        else { return FixCounts() }
-        return counts
-    }
-
-    func save() {
-        do {
-            try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try JSONEncoder().encode(self).write(to: Self.file, options: .atomic)
-        } catch {
-            // Losing a count must never stop typing.
         }
     }
 }

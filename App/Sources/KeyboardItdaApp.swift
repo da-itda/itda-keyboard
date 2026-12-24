@@ -22,6 +22,11 @@ enum Entry {
             print("뺌(흔한 한국어로 읽힘):", names.subtracting(taken).filter { $0.count >= 3 }.sorted().joined(separator: " "))
             return
         }
+        if CommandLine.arguments.contains("--check-daily") {
+            // keyboard-itda --check-daily: the daily review with files, in a folder of its own.
+            MainActor.assumeIsolated { DailyLearning.check() }
+            return
+        }
         if CommandLine.arguments.contains("--render-menu") {
             // keyboard-itda --render-menu <folder>: the menu panel as PNGs, one per state.
             let folder = URL(fileURLWithPath: CommandLine.arguments.last!)

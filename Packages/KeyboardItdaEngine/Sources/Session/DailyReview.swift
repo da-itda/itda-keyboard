@@ -9,6 +9,37 @@ public struct DailyReview: Sendable {
     public enum Form: Hashable, Sendable {
         case language(InputMode)
         case mixed(headKeys: Int)
+
+        /// As the app's files name it: a language, or `mixed:3`.
+        public var name: String {
+            switch self {
+            case .language(let language): language.name
+            case .mixed(let head): "mixed:\(head)"
+            }
+        }
+
+        /// nil for a language this version does not know.
+        public init?(name: String) {
+            if name.hasPrefix("mixed:") {
+                guard let head = Int(name.dropFirst(6)) else { return nil }
+                self = .mixed(headKeys: head)
+            } else if let language = InputMode(name: name) {
+                self = .language(language)
+            } else { return nil }
+        }
+
+        /// What a word on screen is; nil for one with more than letters in it.
+        public init?(shown text: some StringProtocol) {
+            let head = text.prefix { $0.isASCII && $0.isLetter }
+            let rest = text.dropFirst(head.count)
+            if rest.isEmpty {
+                guard !head.isEmpty else { return nil }
+                self = .language(.english)
+            } else {
+                guard TwoSetKorean.decompose(rest) != nil else { return nil }
+                self = head.isEmpty ? .language(.korean) : .mixed(headKeys: head.count)
+            }
+        }
     }
 
     public enum Outcome: String, Sendable {
@@ -21,7 +52,7 @@ public struct DailyReview: Sendable {
     }
 
     /// One fix: all presses of the switch on one word with nothing typed between them.
-    public struct Fix: Sendable {
+    public struct Fix: Equatable, Sendable {
         public let keys: String
         public let form: Form
         /// The app and kind of field (app|kind), as lessons are kept.
@@ -36,16 +67,66 @@ public struct DailyReview: Sendable {
         }
     }
 
+    /// A word typed and left as it was.
+    public struct Seen: Sendable {
+        public let keys: String
+        public let form: Form
+        public let place: String
+
+        public init(keys: String, form: Form, place: String) {
+            self.keys = keys
+            self.form = form
+            self.place = place
+        }
+    }
+
     /// What is learned for good already.
-    public struct Lessons: Sendable {
+    public struct Lessons: Equatable, Sendable {
         public var everywhere: [String: Form]
+        /// By place, then keys.
         public var here: [String: [String: Form]]
 
         public init(everywhere: [String: Form] = [:], here: [String: [String: Form]] = [:]) {
             self.everywhere = everywhere
             self.here = here
         }
+
+        /// Every lesson for `keys` made as it is in `other`.
+        mutating func copy(_ keys: String, from other: Lessons) {
+            everywhere[keys] = other.everywhere[keys]
+            for place in Set(here.keys).union(other.here.keys) { here[place, default: [:]][keys] = other.here[place]?[keys] }
+            here = here.filter { !$0.value.isEmpty }
+        }
+
+        public mutating func forget(_ keys: String) { copy(keys, from: Lessons()) }
+
+        var keys: Set<String> { here.values.reduce(into: Set(everywhere.keys)) { $0.formUnion($1.keys) } }
     }
+
+    /// What outlasts a day beside the words that work now.
+    public struct Book: Equatable, Sendable {
+        /// Learned for good.
+        public var kept: Lessons
+        public var waiting: [String: Form] = [:]
+        /// Words tried out, and the day each began, counted in days.
+        public var trials: [String: (form: Form, since: Int)] = [:]
+
+        public init(kept: Lessons) { self.kept = kept }
+
+        public static func == (a: Book, b: Book) -> Bool {
+            a.kept == b.kept && a.waiting == b.waiting
+                && a.trials.mapValues { "\($0.form.name) \($0.since)" } == b.trials.mapValues { "\($0.form.name) \($0.since)" }
+        }
+
+        public mutating func forget(_ keys: String) {
+            kept.forget(keys)
+            waiting[keys] = nil
+            trials[keys] = nil
+        }
+    }
+
+    /// Days a word on no list is tried for before it goes.
+    public static let trialDays = 14
 
     public enum Reason: String, Sendable {
         case fixed = "고치고 이어서 씀"
@@ -78,6 +159,8 @@ public struct DailyReview: Sendable {
         public let keys: String
         public let decision: Decision
         public let reason: Reason
+        /// Where the fixes that counted were made.
+        public var places: Set<String> = []
     }
 
     /// What a fix makes, by the word lists.
@@ -144,8 +227,61 @@ public struct DailyReview: Sendable {
         return proven + Dictionary(grouping: fixes, by: \.keys).sorted { $0.key < $1.key }.map { keys, all in
             let (decision, reason) = decide(keys, all, lessons: lessons, waiting: waiting[keys] ?? trials[keys],
                                             usedOtherwise: usedOtherwise[keys] ?? [])
-            return Verdict(keys: keys, decision: decision, reason: reason)
+            return Verdict(keys: keys, decision: decision, reason: reason,
+                           places: Set(all.filter { $0.outcome == .kept }.map(\.place)))
         }
+    }
+
+    /// The review of one day: `live` is what works now, with the day's fixes in it as they
+    /// were made; afterwards it holds what is kept for good and what is still tried.
+    ///
+    /// A word changed that day with no fix on record (one the person added or erased in
+    /// Settings, a file from an older version) is taken as it stands: only what was judged
+    /// is ever taken away.
+    ///
+    /// - Parameter seen: words typed that day and left as they were.
+    public func review(_ fixes: [Fix], seen: [Seen] = [], day: Int, live: inout Lessons, book: inout Book) -> [Verdict] {
+        let used = Set(seen.filter { book.trials[$0.keys]?.form == $0.form }.map(\.keys))
+        let seenAs = Dictionary(grouping: seen, by: \.keys)
+        var usedOtherwise: [String: Set<String>] = [:]
+        // Neither a slip (지금 made wlrma) nor 지금 left as wlrma somewhere says a word differs by place.
+        for fix in fixes where fix.outcome == .kept && quality(fix.keys, fix.form) != .nonsense {
+            let others = (seenAs[fix.keys] ?? []).filter { $0.form != fix.form && quality($0.keys, $0.form) != .nonsense }
+            usedOtherwise[fix.keys, default: []].formUnion(others.map(\.place))
+        }
+        let verdicts = decide(fixes, lessons: book.kept, waiting: book.waiting, trials: book.trials.mapValues(\.form),
+                              used: used, usedOtherwise: usedOtherwise)
+        var judged = Set(verdicts.map(\.keys))
+        for verdict in verdicts {
+            let keys = verdict.keys
+            if verdict.decision != .leave || [.bothWays, .takenBack, .nonsense].contains(verdict.reason) {
+                book.waiting[keys] = nil
+                book.trials[keys] = nil
+            }
+            switch verdict.decision {
+            case .everywhere(let form):
+                book.kept.everywhere[keys] = form
+                for place in verdict.places { book.kept.here[place]?[keys] = nil }
+                book.kept.here = book.kept.here.filter { !$0.value.isEmpty }
+            case .onlyIn(let forms):
+                for (place, form) in forms { book.kept.here[place, default: [:]][keys] = form }
+            case .wait(let form): book.waiting[keys] = form
+            case .trial(let form): book.trials[keys] = (form, day)
+            case .leave: break
+            }
+        }
+        for (keys, trial) in book.trials where day - trial.since > Self.trialDays {
+            book.trials[keys] = nil
+            judged.insert(keys)
+        }
+        for keys in live.keys.union(book.kept.keys) where !judged.contains(keys) && book.trials[keys] == nil {
+            book.kept.copy(keys, from: live)
+        }
+        for keys in judged {
+            live.copy(keys, from: book.kept)
+            if let trial = book.trials[keys] { live.everywhere[keys] = trial.form }
+        }
+        return verdicts
     }
 
     private func decide(_ keys: String, _ all: [Fix], lessons: Lessons, waiting: Form?,
@@ -164,13 +300,18 @@ public struct DailyReview: Sendable {
             if said.count == 1 { forms[place] = said.first! }
         }
         guard !forms.isEmpty else { return (.leave, .bothWays) }
-        if Set(forms.values).count > 1 { return (.onlyIn(forms), .placesDiffer) }
+        if Set(forms.values).count > 1 {
+            // cps가 has no place of its own: which language a place means is all that differs.
+            let languages = forms.filter { if case .language = $0.value { true } else { false } }
+            return (languages.isEmpty ? .leave : .onlyIn(languages), .placesDiffer)
+        }
 
         let form = forms.values.first!
         let count = kept.filter { $0.form == form && forms[$0.place] != nil }.count
         let known = lessons.everywhere[keys]
         let changed = forms.filter { (lessons.here[$0.key]?[keys] ?? known) != form }
         if changed.isEmpty { return (.leave, .known) }
+        if case .mixed = form { return (.everywhere(form), known == nil ? .fixed : .replaces) }
         // Short words mean one thing in a terminal and another in a chat.
         if onlyHere(keys, form) { return (.onlyIn(changed), .shortWord) }
         if let known, known != form {

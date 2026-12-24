@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var programNames: [String] = []
     /// What the switch taught, for Settings: keys, the language meant, how it reads.
     @Published private(set) var learnedList: [LearnedEntry] = []
+    /// Words that work already but are not learned for good yet, by keys.
+    @Published private(set) var newlyLearned: Set<String> = []
     /// The frontmost app is one keyboard-itda stays out of: a remote desktop, a virtual
     /// machine, or one the person turned it off for.
     @Published private(set) var inExcludedApp = false
@@ -306,7 +308,10 @@ final class AppModel: ObservableObject {
     private func watchRest() {
         restWatchTimer?.invalidate()
         restWatchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshRest() }
+            MainActor.assumeIsolated {
+                self?.refreshRest()
+                self?.reviewDayIfDue()
+            }
         }
     }
 
@@ -491,8 +496,9 @@ final class AppModel: ObservableObject {
         defaultLaunchAtLogin()
         converter.switchMethod = switchMethod
         session.learned = learned.lessons(in: fieldSlot)
-        session.switchedOnce = fixCounts.switched
-        session.undoneOnce = fixCounts.undone
+        session.switchedOnce = daily.fixedOnce
+        // Counts from before the daily review, slips and trials of the key among them.
+        try? FileManager.default.removeItem(at: LearnedWords.file.deletingLastPathComponent().appendingPathComponent("fixed-once.json"))
         session.automatic = automatic
         session.previewEnabled = showsPreview
         session.previewAlways = previewAlways
@@ -566,6 +572,7 @@ final class AppModel: ObservableObject {
 
     func stop() {
         saveMyWords()
+        daily.finish()
         inputSources.restoreStartup()
         SystemIndicator.restore()
     }
@@ -664,11 +671,14 @@ final class AppModel: ObservableObject {
             outcome = .heldWithIt
         }
         switch key {
-        case .backspace: DevTypingLog.write("편집", ["key": "⌫", "word": session.buffer.current])
+        case .backspace:
+            daily.backspace(app: keyApp ?? "?")
+            DevTypingLog.write("편집", ["key": "⌫", "word": session.buffer.current])
         case .left: DevTypingLog.write("편집", ["key": "←"])
         case .right: DevTypingLog.write("편집", ["key": "→"])
         case .caretElsewhere: DevTypingLog.write("편집", ["key": "↕"])
         case .reset:
+            daily.lineEnded(app: keyApp ?? "?")
             DevTypingLog.write("편집", ["key": "⏎ 등"])
             refreshField()  // Tab moves to the next field
         default: break
@@ -747,21 +757,30 @@ final class AppModel: ObservableObject {
         return (before, ScreenText.textAfterCaret(length: 1) ?? "")
     }
 
-    /// Fixes counted toward learning a word, kept across launches.
-    private var fixCounts = FixCounts.load()
+    /// The day's fixes, gone over once a day.
+    private lazy var daily = DailyLearning(learned: learned.lessons)
+
+    /// Once a day, while nothing is being typed.
+    private func reviewDayIfDue() {
+        guard packLoaded, let decider = session.decider, daily.isDue,
+              ProcessInfo.processInfo.systemUptime - lastKeyAt > 60 else { return }
+        let before = learned.lessons
+        let after = daily.review(live: before, decider: decider, collisions: neighbors.keys)
+        if after != before { learned.lessons = after }
+        session.switchedOnce = daily.fixedOnce
+        session.undoneOnce = [:]
+        learnedChanged()
+        log.notice("daily review done, \(self.learnedCount) words learned")
+    }
+
     /// The last lesson and what it replaced, where (a field kind, or nil for every place),
     /// so a switch taken straight back undoes only it.
     private var lastLesson: (keys: String, slot: String?, before: InputMode?, beforeMixed: Int?)?
 
-    private func saveFixCounts() {
-        let now = FixCounts(switched: session.switchedOnce, undone: session.undoneOnce)
-        guard now != fixCounts else { return }
-        fixCounts = now
-        now.save()
-    }
-
     private func carryOut(_ effects: TypingSession.Effects) {
-        defer { saveFixCounts() }
+        if let press = effects.fix {
+            daily.pressed(press, app: ScreenText.keyAppID ?? "?", place: fieldSlot)
+        }
         for keys in effects.forgotten {
             // The lesson just made, taken straight back: only it is undone, where it was
             // kept; the word's lessons in other places stay.
@@ -822,6 +841,7 @@ final class AppModel: ObservableObject {
                 myWordCount = completer?.personal.counts.count ?? 0
             }
             previousWord = word
+            daily.word(note, app: ScreenText.keyAppID ?? "?", place: fieldSlot)
             neighbors.nextWord(keys: note.word, result: note.result, app: ScreenText.keyAppID ?? "?")
             DevTypingLog.write("단어", [
                 "screen": note.screen == .korean ? "한" : "영", "keys": note.word, "trailing": note.trailing,
@@ -1035,6 +1055,7 @@ final class AppModel: ObservableObject {
     func forget(_ keys: String) {
         learned.forget(keys)
         neighbors.forget(keys)
+        daily.forget(keys)
         learnedChanged()
     }
 
@@ -1043,6 +1064,9 @@ final class AppModel: ObservableObject {
         session.learnedMixed = learned.mixed
         let here = learned.here.values.flatMap { $0.map { LearnedEntry(keys: $0.key, meant: $0.value) } }
         learnedCount = learned.entries.count + learned.mixed.count + here.count
+        let kept = daily.book.kept
+        newlyLearned = Set(learned.lessons.everywhere.filter { kept.everywhere[$0.key] != $0.value }.keys)
+            .union(learned.here.flatMap { place, words in words.filter { kept.here[place]?[$0.key] != .language($0.value) }.keys })
         learnedList = (learned.entries.map { LearnedEntry(keys: $0.key, meant: $0.value) } + here
             + learned.mixed.map { LearnedEntry(keys: $0.key, meant: .korean, headKeys: $0.value) })
             .sorted { $0.keys < $1.keys }
@@ -1051,9 +1075,9 @@ final class AppModel: ObservableObject {
     func forgetLearnedWords() {
         learned.clear()
         neighbors.clear()
+        daily.clear()
         session.switchedOnce = [:]
         session.undoneOnce = [:]
-        saveFixCounts()
         learnedChanged()
     }
 

@@ -139,6 +139,8 @@ public struct TypingSession: Sendable {
         /// What a fix by hand says about the automatic decision here, for the place it was
         /// made in (`Adaptation`).
         public var correction: Correction?
+        /// A whole word fixed by hand, learned or not, for the day's review (`DailyReview`).
+        public var fix: FixTracker.Press?
         /// Hide the label now.
         public var hideLabel = false
         /// Call `check` once the caret has rested a moment.
@@ -155,7 +157,7 @@ public struct TypingSession: Sendable {
                 && a.learned.map { "\($0.keys)\($0.meant)" } == b.learned.map { "\($0.keys)\($0.meant)" }
                 && a.correction == b.correction
                 && a.learnedMixed.map { "\($0.keys)\($0.headKeys)" } == b.learnedMixed.map { "\($0.keys)\($0.headKeys)" }
-                && a.toggleSource == b.toggleSource
+                && a.toggleSource == b.toggleSource && a.fix == b.fix
         }
     }
 
@@ -424,6 +426,7 @@ public struct TypingSession: Sendable {
                                inTerminal: inTerminal).plan != nil,
                let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2 {
                 effects.learned.append(learn(piece.lowercased(), meant: screen))
+                effects.fix = settledFix(piece.lowercased(), as: screen, length: shownWord.count)
             }
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "스위치로 정함",
                                 margin: 0, converted: false, word: word, trailing: trailing, shown: shownWord,
@@ -437,6 +440,7 @@ public struct TypingSession: Sendable {
             previousWasKorean = screen == .korean
             if let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing), piece.count >= 2 {
                 effects.learned.append(learn(piece.lowercased(), meant: screen))
+                effects.fix = settledFix(piece.lowercased(), as: screen, length: shownWord.count)
             }
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil, reason: "치는 중 바꿈을 되돌림 (학습)",
                                 margin: 0, converted: false, word: word, trailing: trailing, shown: shownWord,
@@ -489,7 +493,10 @@ public struct TypingSession: Sendable {
             // Never jamo kept as Korean (ㅕㄴㄷㄱ들이): typed again, that was trying it once more.
             let retyped = keys == editing.keys && screen == editing.screen
                 && !(screen == .korean && Self.reading(word, screen).contains(where: ManualConversion.isLoneJamo))
-            if retyped { effects.learned.append(learn(editing.keys, meant: editing.screen)) }
+            if retyped {
+                effects.learned.append(learn(editing.keys, meant: editing.screen))
+                effects.fix = settledFix(editing.keys, as: editing.screen, length: Self.reading(word, screen).count)
+            }
             effects.note = Note(screen: screen, keys: word.count, previousWasKorean: nil,
                                 reason: retyped ? "고쳐 다시 침 (학습)" : "고치는 중", margin: 0, converted: false,
                                 word: word, trailing: trailing, shown: Self.reading(word, screen),
@@ -893,6 +900,10 @@ public struct TypingSession: Sendable {
             line.replaceBeforeCaret(carried.plan.deleteCount, with: carried.plan.insert)
             if let (piece, _) = ManualConversion.convertiblePiece(of: last.word, trailing: last.trailing) {
                 let keys = piece.lowercased()
+                if keys.count >= 2 {
+                    effects.fix = .init(keys: keys, from: .language(carried.screen), form: .language(last.screen),
+                                        length: carried.plan.insert.count - last.trailing.count)
+                }
                 // A common word is learned on the second undo: one ⌘ pressed for something
                 // else must not stop 것은 or 그동안 from ever converting again.
                 undoneOnce[keys, default: 0] += 1
@@ -922,9 +933,14 @@ public struct TypingSession: Sendable {
                           target.breaks, target.whole, typedCount, step)
             previousWasKorean = carried.plan.target == .korean
             if let step { return learnRound(step, word: target.word, trailing: target.trailing, whole: target.whole,
-                                            screen: carried.screen, effects: effects) }
+                                            screen: carried.screen, length: carried.plan.insert.count - target.trailing.count,
+                                            effects: effects) }
             guard let lesson = ManualConversion.lesson(word: target.word, trailing: target.trailing, plan: carried.plan)
             else { return effects }
+            if target.whole, lesson.keys.count >= 2 {
+                effects.fix = .init(keys: lesson.keys, from: .language(carried.screen), form: .language(lesson.meant),
+                                    length: carried.plan.insert.count - target.trailing.count)
+            }
             // The same word switched straight back: the first switch was a mistake, so
             // whatever it taught goes, and the word is as it was.
             if let last = lastManual, last.keys == lesson.keys, typedCount == last.typedCount {
@@ -973,7 +989,7 @@ public struct TypingSession: Sendable {
     /// keys (cps가 for cpsrk), in place of what the press before taught; back as typed, the
     /// word is as it was before the round.
     private mutating func learnRound(_ step: SwitchStep, word: String, trailing: String, whole: Bool,
-                                     screen: InputMode, effects: Effects) -> Effects {
+                                     screen: InputMode, length: Int, effects: Effects) -> Effects {
         var effects = effects
         guard let (piece, _) = ManualConversion.convertiblePiece(of: word, trailing: trailing) else { return effects }
         let keys = piece.lowercased()
@@ -989,6 +1005,11 @@ public struct TypingSession: Sendable {
         // What the word is learned as after this press: as before the round, or the form got to.
         var after = before
         let taught = step.at != 0 && whole && keys.count >= 2
+        if whole, keys.count >= 2 {
+            effects.fix = .init(keys: keys, from: .language(screen),
+                                form: step.form.headKeys.map { .mixed(headKeys: $0) } ?? .language(step.form.mode),
+                                length: length)
+        }
         if taught {
             after = step.form.headKeys.map { (nil, $0) } ?? (step.form.mode, nil)
         }
@@ -1101,6 +1122,11 @@ public struct TypingSession: Sendable {
             return decider.koreanWords.count(TwoSetKorean.compose(strokes)) >= decider.thresholds.commonKorean * 10
         }
         return decider.englishWords.count(keys) >= decider.thresholds.commonEnglish
+    }
+
+    /// A word the person finished as they had made it: meant, with nothing left to see.
+    private func settledFix(_ keys: String, as screen: InputMode, length: Int) -> FixTracker.Press {
+        .init(keys: keys, from: .language(screen == .korean ? .english : .korean), form: .language(screen), length: length, settled: true)
     }
 
     private mutating func learn(_ keys: String, meant: InputMode) -> (keys: String, meant: InputMode) {

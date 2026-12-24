@@ -7,16 +7,6 @@ import KeyboardItdaEngine
 /// will (`DailyReview`), next to what was learned press by press at the time. The output
 /// holds typed words: it stays on this Mac, out of the repository.
 enum Review {
-    /// All presses of the switch on one word, with nothing typed between them.
-    struct Run {
-        let app: String, place: String, keys: String, shown: String
-        var form: DailyReview.Form
-        var length: Int
-        var returned = false
-        var backspaces = 0
-        let at: Date
-    }
-
     static func main(arguments: [String]) throws {
         let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
         func value(_ name: String) -> String? {
@@ -25,7 +15,6 @@ enum Review {
         let list = try String(contentsOfFile: arguments[2] + "/collisions.tsv", encoding: .utf8)
         let collisions = Set(list.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { $0.split(separator: "\t").first.map(String.init) })
         let review = DailyReview(decider: decider, collisions: collisions)
-        let tried = 14  // days a word on no list is tried for
 
         let iso = ISO8601DateFormatter()
         let dayName = DateFormatter()
@@ -34,19 +23,15 @@ enum Review {
         func day(_ date: Date) -> String { dayName.string(from: date.addingTimeInterval(-4 * 3600)) }
 
         var fixes: [String: [DailyReview.Fix]] = [:]
-        var used: [String: [String: Set<String>]] = [:]
+        var seen: [String: [DailyReview.Seen]] = [:]
         var taughtThen: [String: [(keys: String, meant: String)]] = [:]
         var place: [String: String] = [:]
-        var converted: [String: [String: DailyReview.Form]] = [:]
-        var run: Run?
+        var tracker = FixTracker()
         var choices: [(String, String)] = []
         var before = "", partial = 0, unread = 0
 
-        func close(_ outcome: DailyReview.Outcome) {
-            guard let done = run else { return }
-            run = nil
-            fixes[day(done.at), default: []].append(.init(keys: done.keys, form: done.form, place: done.place,
-                                                          outcome: done.returned ? .takenBack : outcome))
+        func settle(_ settled: [FixTracker.Settled]) {
+            for one in settled { fixes[day(Date(timeIntervalSince1970: one.at)), default: []].append(one.fix) }
         }
 
         let wanted = ["\"스위치\"", "\"변환\"", "\"단어\"", "\"학습\"", "\"입력칸\"", "\"⌫\"", "\"⏎ 등\""]
@@ -57,16 +42,13 @@ enum Review {
                   let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let app = event["app"] as? String, let name = event["event"] as? String,
                   let at = (event["t"] as? String).flatMap(iso.date(from:)) else { continue }
-            // Left standing for a while, or the person went elsewhere: it was what they wanted.
-            if let now = run, now.app != app || at.timeIntervalSince(now.at) > 120 { close(.kept) }
+            let time = at.timeIntervalSince1970
+            settle(tracker.passed(app: app, at: time))
             switch name {
             case "입력칸":
                 place[app] = event["field"] as? String
             case "편집":
-                if event["key"] as? String == "⌫" {
-                    run?.backspaces += 1
-                    if let now = run, now.backspaces >= now.length { close(.erased) }
-                } else { close(.kept) }
+                settle(event["key"] as? String == "⌫" ? tracker.backspace(app: app, at: time) : tracker.lineEnded(app: app, at: time))
             case "스위치":
                 choices = (event["choices"] as? [String] ?? []).compactMap {
                     let sides = $0.components(separatedBy: " → ")
@@ -79,33 +61,18 @@ enum Review {
                       let choice = choices.first(where: { $0.1 == inserted }) else { continue }
                 choices = []
                 let shown = choice.0.trimmingCharacters(in: .whitespaces), into = inserted.trimmingCharacters(in: .whitespaces)
-                if let now = run, now.backspaces == 0, let keys = keys(of: shown), keys == now.keys, let form = form(of: into) {
-                    run?.form = form
-                    run?.length = into.count
-                    if into == now.shown { run?.returned = true }
-                    continue
-                }
-                close(.kept)
-                guard let keys = keys(of: shown), keys.count >= 2, let form = form(of: into) else { unread += 1; continue }
+                guard let keys = keys(of: shown), keys.count >= 2, let from = DailyReview.Form(shown: shown),
+                      let form = DailyReview.Form(shown: into) else { unread += 1; continue }
                 // Part of a word: what stands right before it is a letter.
                 let head = before.hasSuffix(choice.0) ? String(before.dropLast(choice.0.count)) : before
                 if head.last.map({ $0.isLetter || $0.isNumber }) == true { partial += 1; continue }
-                run = Run(app: app, place: place[app] ?? "\(app)|?", keys: keys, shown: shown, form: form, length: into.count, at: at)
+                settle(tracker.pressed(.init(keys: keys, from: from, form: form, length: into.count), app: app, place: place[app] ?? "\(app)|?", at: time))
             case "단어":
                 guard let keys = event["keys"] as? String, let result = event["result"] as? String else { continue }
                 let typed = keys.lowercased()
-                if let now = run {
-                    if typed == now.keys { continue }
-                    // Switched partway, then typed on: the lesson was not about these keys.
-                    if typed.hasPrefix(now.keys), event["reason"] as? String == "스위치로 정함" { run = nil; partial += 1; continue }
-                    close(.kept)
-                }
-                if event["converted"] as? Bool == true, let form = form(of: result.trimmingCharacters(in: .whitespaces)) {
-                    converted[day(at), default: [:]][typed] = form
-                } else if event["converted"] as? Bool == false, let form = form(of: result.trimmingCharacters(in: .whitespaces)) {
-                    let where_ = place[app] ?? "\(app)|?"
-                    let mark = form == .language(.korean) ? "korean" : "english"
-                    used[day(at), default: [:]][typed + "\t" + mark, default: []].insert(where_)
+                settle(tracker.word(typed, setByPerson: event["reason"] as? String == "스위치로 정함", app: app, at: time))
+                if let form = DailyReview.Form(shown: result.trimmingCharacters(in: .whitespaces)) {
+                    seen[day(at), default: []].append(.init(keys: typed, form: form, place: place[app] ?? "\(app)|?"))
                 }
             case "학습":
                 if let keys = event["keys"] as? String, let meant = event["meant"] as? String {
@@ -114,48 +81,26 @@ enum Review {
             default: break
             }
         }
-        close(.kept)
+        settle(tracker.finish())
 
-        var lessons = DailyReview.Lessons()
-        var waiting: [String: DailyReview.Form] = [:]
-        var trials: [String: (form: DailyReview.Form, since: Date)] = [:], expired: [String] = []
+        var live = DailyReview.Lessons(), book = DailyReview.Book(kept: .init()), expired: [String] = []
         let from = value("--from") ?? ""
         var out = "day\tkeys\treading\tdecision\treason\tfixes\tlearned_then\n"
         var reasons: [DailyReview.Reason: Int] = [:], days = 0, pressed = 0, thenWords = 0, thenDropped = 0
         var allDays = Set(fixes.keys)
         allDays.formUnion(taughtThen.keys)
-        allDays.formUnion(converted.keys)
+        allDays.formUnion(seen.keys)
         for day in allDays.sorted() {
-            let date = dayName.date(from: day)!
-            for (keys, trial) in trials where date.timeIntervalSince(trial.since) > Double(tried) * 86400 {
-                trials[keys] = nil
+            let number = Int((dayName.date(from: day)!.timeIntervalSince1970 / 86400).rounded())
+            let today = fixes[day] ?? [], words = seen[day] ?? []
+            let tried = book.trials
+            let verdicts = review.review(today, seen: words, day: number, live: &live, book: &book)
+            for (keys, trial) in tried where book.trials[keys] == nil && !verdicts.contains(where: { $0.keys == keys }) {
                 expired.append(text(keys, trial.form))
             }
-            let reused = Set(trials.filter { converted[day]?[$0.key] == $0.value.form }.keys)
-            let today = fixes[day] ?? []
-            var otherwise: [String: Set<String>] = [:]
-            for fix in today {
-                guard case .language(let meant) = fix.form else { continue }
-                let other: InputMode = meant == .korean ? .english : .korean
-                otherwise[fix.keys] = used[day]?[fix.keys + "\t" + other.name] ?? []
-            }
-            let verdicts = review.decide(today, lessons: lessons, waiting: waiting, trials: trials.mapValues(\.form),
-                                         used: reused, usedOtherwise: otherwise)
             let then = Set((taughtThen[day] ?? []).map(\.keys))
             if day >= from { days += 1; pressed += today.count; thenWords += then.count }
             for verdict in verdicts {
-                if verdict.decision != .leave || verdict.reason == .bothWays || verdict.reason == .takenBack {
-                    waiting[verdict.keys] = nil
-                    trials[verdict.keys] = nil
-                }
-                switch verdict.decision {
-                case .everywhere(let form): lessons.everywhere[verdict.keys] = form
-                case .onlyIn(let forms):
-                    for (place, form) in forms { lessons.here[place, default: [:]][verdict.keys] = form }
-                case .wait(let form): waiting[verdict.keys] = form
-                case .trial(let form): trials[verdict.keys] = (form, date)
-                case .leave: break
-                }
                 guard day >= from else { continue }
                 reasons[verdict.reason, default: 0] += 1
                 let leaves = verdict.decision == .leave && verdict.reason != .known
@@ -174,9 +119,9 @@ enum Review {
         print("날 \(days), 고침 \(pressed)번(이어 친 조각 등 뺀 것 전체 기간 \(partial), 못 읽음 \(unread))")
         for (reason, count) in reasons.sorted(by: { $0.value > $1.value }) { print("  \(count)\t\(reason.rawValue)") }
         print("그때 바로 배운 단어(날마다) \(thenWords), 그중 정리에서 버림 \(thenDropped)")
-        print("정리로 남은 것: 어디서나 \(lessons.everywhere.count), 자리별 \(lessons.here.values.map(\.count).reduce(0, +)), 기다림 \(waiting.count), 임시 \(trials.count)")
-        print("임시로 쓰다 \(tried)일 안에 다시 안 써서 버림 \(expired.count): \(expired.sorted().joined(separator: " "))")
-        print("저장(어디서나): " + lessons.everywhere.map { text($0.key, $0.value) }.sorted().joined(separator: " "))
+        print("정리로 남은 것: 어디서나 \(book.kept.everywhere.count), 자리별 \(book.kept.here.values.map(\.count).reduce(0, +)), 기다림 \(book.waiting.count), 임시 \(book.trials.count)")
+        print("임시로 쓰다 \(DailyReview.trialDays)일 안에 다시 안 써서 버림 \(expired.count): \(expired.sorted().joined(separator: " "))")
+        print("저장(어디서나): " + book.kept.everywhere.map { text($0.key, $0.value) }.sorted().joined(separator: " "))
     }
 
     private static func text(_ keys: String, _ form: DailyReview.Form) -> String {
@@ -207,13 +152,5 @@ enum Review {
             else { return nil }
         }
         return keys.isEmpty ? nil : keys.lowercased()
-    }
-
-    private static func form(of text: String) -> DailyReview.Form? {
-        let head = text.prefix { $0.isASCII && $0.isLetter }
-        let rest = text.dropFirst(head.count)
-        if rest.isEmpty { return head.isEmpty ? nil : .language(.english) }
-        guard TwoSetKorean.decompose(rest) != nil else { return nil }
-        return head.isEmpty ? .language(.korean) : .mixed(headKeys: head.count)
     }
 }

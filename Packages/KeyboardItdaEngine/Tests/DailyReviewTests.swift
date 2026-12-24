@@ -104,3 +104,128 @@ struct DailyReviewTests {
         #expect(InputMode(name: "japanese") == nil)
     }
 }
+
+@Suite("Daily review applied")
+struct DailyReviewBookTests {
+    let review = DailyReview(quality: { keys, _ in keys == "comfy" ? .unknown : keys == "wlrma" ? .nonsense : .word },
+                             onlyHere: { _, _ in false })
+    let korean = DailyReview.Form.language(.korean), english = DailyReview.Form.language(.english)
+
+    @Test func onlyWhatWasJudgedIsTakenAway() {
+        // old was learned before; wlrma and figma were fixed today, added by hand in Settings.
+        var live = DailyReview.Lessons(everywhere: ["old": english, "wlrma": english, "figma": english, "added": english])
+        var book = DailyReview.Book(kept: .init(everywhere: ["old": english]))
+        _ = review.review([.init(keys: "wlrma", form: english, place: "a", outcome: .kept),
+                           .init(keys: "figma", form: english, place: "a", outcome: .kept)], day: 1, live: &live, book: &book)
+        #expect(live.everywhere == ["old": english, "figma": english, "added": english])
+        #expect(book.kept == live)
+    }
+
+    @Test func aSlipPutsBackWhatWasLearnedBefore() {
+        var live = DailyReview.Lessons(everywhere: ["alt": korean], here: ["a": ["alt": english]])
+        var book = DailyReview.Book(kept: .init(everywhere: ["alt": english]))
+        _ = review.review([.init(keys: "alt", form: korean, place: "a", outcome: .takenBack)], day: 1, live: &live, book: &book)
+        #expect(live == .init(everywhere: ["alt": english]))
+    }
+
+    @Test func aTrialWorksUntilItRunsOut() {
+        var live = DailyReview.Lessons(everywhere: ["comfy": english]), book = DailyReview.Book(kept: .init())
+        _ = review.review([.init(keys: "comfy", form: english, place: "a", outcome: .kept)], day: 1, live: &live, book: &book)
+        #expect(live.everywhere["comfy"] == english)
+        #expect(book.kept.everywhere.isEmpty)
+        var used = (live, book)
+        _ = review.review([], day: 15, live: &live, book: &book)
+        #expect(live.everywhere["comfy"] == english)
+        _ = review.review([], day: 16, live: &live, book: &book)
+        #expect(live.everywhere.isEmpty)
+        #expect(book.trials.isEmpty)
+        _ = review.review([], seen: [.init(keys: "comfy", form: english, place: "b")], day: 3, live: &used.0, book: &used.1)
+        #expect(used.1.kept.everywhere["comfy"] == english)
+        #expect(used.1.trials.isEmpty)
+    }
+
+    @Test func anotherPlaceOnlyCountsWithAWordInIt() {
+        let fix = DailyReview.Fix(keys: "wlrma", form: korean, place: "a", outcome: .kept)
+        let review = DailyReview(quality: { _, form in form == .language(.english) ? .nonsense : .word }, onlyHere: { _, _ in false })
+        var live = DailyReview.Lessons(everywhere: ["wlrma": korean]), book = DailyReview.Book(kept: .init())
+        _ = review.review([fix], seen: [.init(keys: "wlrma", form: english, place: "b")], day: 1, live: &live, book: &book)
+        #expect(book.kept.everywhere["wlrma"] == korean)
+        // Nor does a slip the same day, with the word typed right somewhere else.
+        live = DailyReview.Lessons(everywhere: ["wlrma": korean])
+        book = DailyReview.Book(kept: .init())
+        _ = review.review([fix, .init(keys: "wlrma", form: english, place: "a", outcome: .kept)],
+                          seen: [.init(keys: "wlrma", form: korean, place: "b")], day: 1, live: &live, book: &book)
+        #expect(book.kept == .init(everywhere: ["wlrma": korean]))
+    }
+
+    @Test func aWordForgottenInSettingsStaysForgotten() {
+        var live = DailyReview.Lessons(), book = DailyReview.Book(kept: .init(everywhere: ["old": english]))
+        _ = review.review([], day: 1, live: &live, book: &book)
+        #expect(book.kept.everywhere.isEmpty)
+    }
+
+    @Test func formsKeepTheirNames() {
+        for form in [korean, english, .mixed(headKeys: 3)] { #expect(DailyReview.Form(name: form.name) == form) }
+        #expect(DailyReview.Form(name: "japanese") == nil)
+        #expect(DailyReview.Form(shown: "cps가") == .mixed(headKeys: 3))
+        #expect(DailyReview.Form(shown: "첸가") == korean)
+        #expect(DailyReview.Form(shown: "a1") == nil)
+    }
+}
+
+@Suite("Fix tracker")
+struct FixTrackerTests {
+    let korean = DailyReview.Form.language(.korean), english = DailyReview.Form.language(.english)
+    func press(_ keys: String, _ form: DailyReview.Form, from: DailyReview.Form, settled: Bool = false) -> FixTracker.Press {
+        .init(keys: keys, from: from, form: form, length: 5, settled: settled)
+    }
+    func outcomes(_ settled: [FixTracker.Settled]) -> [DailyReview.Outcome] { settled.map(\.fix.outcome) }
+
+    @Test func typedOnFromIsKept() {
+        var tracker = FixTracker()
+        #expect(tracker.pressed(press("figma", english, from: korean), app: "a", place: "a|text", at: 0).isEmpty)
+        // Its own end is not the next word.
+        #expect(tracker.word("figma", setByPerson: true, app: "a", at: 1).isEmpty)
+        let done = tracker.word("dkssud", setByPerson: false, app: "a", at: 2)
+        #expect(outcomes(done) == [.kept])
+        #expect(done[0].fix.place == "a|text")
+    }
+
+    @Test func pressedBackIsTakenBack() {
+        var tracker = FixTracker()
+        _ = tracker.pressed(press("figma", english, from: korean), app: "a", place: "", at: 0)
+        _ = tracker.pressed(press("figma", korean, from: english), app: "a", place: "", at: 1)
+        #expect(outcomes(tracker.finish()) == [.takenBack])
+    }
+
+    /// 첸가, cpsrk, cps가: going round to the form meant is one fix, not a change of mind.
+    @Test func goingRoundTheFormsKeepsTheLast() {
+        var tracker = FixTracker()
+        _ = tracker.pressed(press("cpsrk", english, from: korean), app: "a", place: "", at: 0)
+        _ = tracker.pressed(press("cpsrk", .mixed(headKeys: 3), from: english), app: "a", place: "", at: 1)
+        let done = tracker.lineEnded(app: "a", at: 2)
+        #expect(outcomes(done) == [.kept])
+        #expect(done[0].fix.form == .mixed(headKeys: 3))
+    }
+
+    @Test func deletedIsErased() {
+        var tracker = FixTracker()
+        _ = tracker.pressed(press("figma", english, from: korean), app: "a", place: "", at: 0)
+        for _ in 0..<4 { #expect(tracker.backspace(app: "a", at: 1).isEmpty) }
+        #expect(outcomes(tracker.backspace(app: "a", at: 1)) == [.erased])
+    }
+
+    @Test func partOfAWordIsNoFix() {
+        var tracker = FixTracker()
+        _ = tracker.pressed(press("pr", english, from: korean), app: "a", place: "", at: 0)
+        #expect(tracker.word("project", setByPerson: true, app: "a", at: 1).isEmpty)
+        #expect(tracker.finish().isEmpty)
+    }
+
+    @Test func leftStandingIsKept() {
+        var tracker = FixTracker()
+        _ = tracker.pressed(press("figma", english, from: korean), app: "a", place: "", at: 0)
+        #expect(outcomes(tracker.backspace(app: "b", at: 1)) == [.kept])
+        #expect(outcomes(tracker.pressed(press("ssh", english, from: korean, settled: true), app: "b", place: "", at: 2)) == [.kept])
+    }
+}

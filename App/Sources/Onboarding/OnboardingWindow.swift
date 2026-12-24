@@ -99,7 +99,7 @@ struct OnboardingView: View {
             }
             .padding(12)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-            Text("치는 내용은 이 Mac 밖으로 나가지 않고 저장하지도 않습니다.")
+            Text("치는 내용은 이 Mac 밖으로 나가지 않습니다. 저장하는 것은 직접 고친 단어와, 필요할 때 그 앞뒤 단어뿐입니다.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -427,6 +427,36 @@ struct TypingSessionTests {
         #expect(second.first?.choices.first?.plan.insert == "해주세요 ", "\(second.map { $0.choices.map(\.plan) })")
     }
 
+    /// Every whole word fixed by hand is told to the app, learned or not, for the day's review.
+    @Test func fixesByHandAreToldForTheReview() throws {
+        var session = try session()
+        var time = 0.0
+        // 그동안 converted and undone: not learned the first time, told all the same.
+        #expect(type("rmehddks ", &session, mode: .english, at: &time).count == 1)
+        let undo = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
+        let undone = session.finished(undo, carried: undo.choices.first)
+        #expect(undone.learned.isEmpty)
+        #expect(undone.fix?.keys == "rmehddks")
+        #expect(undone.fix?.from == .language(.korean) && undone.fix?.form == .language(.english))
+        // A word switched before the space is told with what it became and how long that is.
+        session.contextLost()
+        session.automatic = false
+        time += 5
+        #expect(type("tkrhkfmf", &session, mode: .english, at: &time).isEmpty)
+        let press = try #require(session.switchPressed(at: time + 0.5, inTerminal: true) { nil }.conversion)
+        let choice = try #require(press.choices.first { $0.screen == .english })
+        let fix = session.finished(press, carried: choice).fix
+        #expect(fix == .init(keys: "tkrhkfmf", from: .language(.english), form: .language(.korean), length: 3))
+        // A single key is part of a word being typed, not a word.
+        session.contextLost()
+        time += 5
+        #expect(type("r", &session, mode: .english, at: &time).isEmpty)
+        let one = session.switchPressed(at: time + 0.5, inTerminal: true) { nil }
+        if let one = one.conversion {
+            #expect(session.finished(one, carried: one.choices.first).fix == nil)
+        }
+    }
+
     /// A Korean word ending in a particle is never offered split: 사과를 flips and back.
     @Test func koreanWithAParticleIsNotSplitBySwitch() throws {
         var session = try session()

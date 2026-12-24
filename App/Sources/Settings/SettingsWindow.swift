@@ -206,7 +206,7 @@ private struct LearnedWordsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("학습한 단어 \(model.learnedList.count)개").font(.headline)
-            Text("잘못 기억한 단어는 지우면 다음부터 처음처럼 판단합니다.")
+            Text("고친 단어는 바로 적용되고, 하루에 한 번 실수를 걸러 오래 기억합니다. 잘못 기억한 단어는 지우면 됩니다.")
                 .font(.callout).foregroundStyle(.secondary)
             TextField("찾기", text: $search).textFieldStyle(.roundedBorder)
             List {
@@ -217,6 +217,9 @@ private struct LearnedWordsView: View {
                             Text("\(entry.other) 아님").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if model.newlyLearned.contains(entry.keys) {
+                            Text("새 단어").font(.caption).foregroundStyle(.secondary)
+                        }
                         Button("지우기") { model.forget(entry.keys) }
                     }
                 }
