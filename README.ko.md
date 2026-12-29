@@ -16,7 +16,7 @@
 
 입력 소스가 무엇이든 그대로 치세요. 키보드잇다가 어느 언어로 치려던 것인지 알아보고, 단어를 고치고 입력 소스까지 바꿔 둡니다.
 
-> **초기 버전(0.1.0)입니다.** 매일 쓰며 시험하는 중이고, 내려받는 설치 파일이 아직 없어 소스에서 직접 빌드해야 합니다.
+> **초기 버전(0.1.0)입니다.** 매일 쓰며 시험하는 중입니다.
 
 ## 왜 만들었나
 
@@ -38,13 +38,7 @@
 
 ## 설치
 
-1. 앱을 빌드해 `~/Applications`에 넣습니다.
-
-   ```sh
-   git clone https://github.com/da-itda/itda-keyboard.git
-   cd itda-keyboard
-   python3 Tools/build_app.py --sign-identity - --install --open
-   ```
+1. [최신 버전](https://github.com/da-itda/itda-keyboard/releases/latest)에서 `keyboard-itda-0.1.0.dmg`를 내려받습니다. 열어서 keyboard-itda를 **Applications**로 끌어다 놓고, 그 폴더에서 엽니다. Apple의 공증을 받은 파일입니다.
 
 2. 열리는 안내를 따라 시스템 설정에서 **손쉬운 사용**과 **입력 모니터링**을 허용합니다. 키를 따라가고 단어를 고쳐 쓰는 데 필요합니다.
 
@@ -56,7 +50,7 @@
 <summary><b>필요한 것</b></summary>
 
 - macOS 14 이상. macOS 27에서 만들고 쓰고 있으며, 14와 15에서는 시험하지 않았습니다.
-- 빌드에 Xcode 16 이상(Swift 6)과 Python 3.
+- Apple 칩 또는 Intel Mac. Intel Mac에서는 아직 써 보지 않았습니다.
 - **두벌식** 한국어 입력 소스와 **ABC** 또는 **미국**. 세벌식과 구름 같은 다른 입력기는 지원하지 않습니다.
 
 </details>
@@ -64,16 +58,24 @@
 <details>
 <summary><b>업데이트와 삭제</b></summary>
 
-업데이트하려면 `itda-keyboard` 폴더에서 실행합니다.
+새 버전을 스스로 확인하지는 않습니다. 업데이트하려면 메뉴에서 키보드잇다를 종료하고, 새 파일을 내려받아 다시 Applications로 끌어다 놓습니다. 설정과 학습한 단어는 그대로 남습니다.
+
+삭제하려면 종료한 뒤 Applications에서 지웁니다. 저장한 내용은 `~/Library/Application Support/keyboard-itda`에 있습니다.
+
+</details>
+
+<details>
+<summary><b>직접 빌드하기</b></summary>
+
+Xcode 16 이상(Swift 6)과 Python 3이 필요합니다. 앱은 `~/Applications`에 들어갑니다.
 
 ```sh
-git pull
+git clone https://github.com/da-itda/itda-keyboard.git
+cd itda-keyboard
 python3 Tools/build_app.py --sign-identity - --install --open
 ```
 
-이 빌드는 사용자의 Mac에서만 쓰는 서명이라, 업데이트한 뒤 두 권한을 다시 물어볼 수 있습니다.
-
-삭제하려면 메뉴에서 키보드잇다를 종료하고 `~/Applications/keyboard-itda.app`을 지웁니다. 저장한 내용은 `~/Library/Application Support/keyboard-itda`와 `~/Library/Logs/keyboard-itda`에 있습니다.
+이 빌드는 사용자의 Mac에서만 쓰는 서명이라, 다시 빌드할 때마다 두 권한을 새로 물어볼 수 있습니다.
 
 </details>
 
@@ -127,7 +129,7 @@ tccutil reset ListenEvent com.keyboarditda.mac
 
 앱은 아무것도 밖으로 보내지 않습니다. 지금 치는 줄은 메모리에만 두고, 단어를 바꾸기 전에는 화면이 맞는지 보려고 커서 근처 글자를 조금 읽습니다.
 
-직접 고친 단어는 저장합니다. `sms`와 `는`처럼 두 언어로 다 읽히는 단어는 옆 단어도 함께 저장합니다. 자동완성을 위해 친 한글 단어를 모으는 기능은 선택이고, 기본으로 꺼져 있습니다. 사용 기록에는 앱 이름, 시각, 횟수만 있고 글자는 없습니다. 친 단어까지 남기는 개발용 기록은 직접 켜지 않으면 꺼져 있고, 첫 정식 배포 전에 없앱니다.
+직접 고친 단어는 저장합니다. `sms`와 `는`처럼 두 언어로 다 읽히는 단어는 옆 단어도 함께 저장합니다. 자동완성을 위해 친 한글 단어를 모으는 기능은 선택이고, 기본으로 꺼져 있습니다. 무엇을 쳤는지는 따로 기록하지 않습니다. 개발할 때 쓰는 기록 기능은 내려받는 앱에 들어 있지 않습니다.
 
 파일별 내용은 [docs/privacy.md](docs/privacy.md)에 있습니다.
 

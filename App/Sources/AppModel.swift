@@ -197,6 +197,7 @@ final class AppModel: ObservableObject {
             myWordCount = words.counts.count
             return
         }
+        #if DEVLOG
         // None kept yet: the development log, where there is one, gives a start.
         Task.detached(priority: .utility) {
             guard let words = MyWords.fromDevelopmentLog() else { return }
@@ -209,6 +210,7 @@ final class AppModel: ObservableObject {
                 DevTypingLog.write("자동완성 내 단어 시작", ["words": words.counts.count])
             }
         }
+        #endif
     }
 
     private func saveMyWords() {
@@ -453,6 +455,7 @@ final class AppModel: ObservableObject {
     @Published var previewHorizontal = PreviewPlacement.current.horizontal {
         didSet { PreviewPlacement.current.horizontal = previewHorizontal }
     }
+    #if DEVLOG
     /// The development typing log: every word and what became of it (DevTypingLog).
     @Published var devTypingLog = DevTypingLog.isOn {
         didSet {
@@ -460,6 +463,7 @@ final class AppModel: ObservableObject {
             DevTypingLog.write(devTypingLog ? "기록 시작" : "기록 끝", [:])
         }
     }
+    #endif
     @Published var checkScreen = true {
         didSet { converter.checkScreen = checkScreen }
     }

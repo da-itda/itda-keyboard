@@ -33,6 +33,12 @@ swift test
 python3 Tools/build_app.py --install --open
 ```
 
+점검용 입력 기록이 든 빌드는 `--dev-log`를 붙인다(이 맥에 설치하는 빌드). 붙이지 않으면 기록 코드가 아예 들어가지 않는다.
+
+```
+python3 Tools/build_app.py --dev-log --install --open
+```
+
 처음 실행 때 손쉬운 사용·입력 모니터링 권한을 허용한다. 사용법과 테스트 순서는 `docs/testing.md`.
 
 개발용 자가 시험 (터미널에 손쉬운 사용 권한 필요, TextEdit에 실제로 키를 입력하므로 실행 중 키보드를 만지지 않는다):
@@ -54,6 +60,14 @@ Tools/probe.sh --probe-inject                # 텍스트 주입 키코드 비교
 터미널 시험은 창 제목이 `keyboard-itda-probe`인 창에 포커스가 있을 때만 키를 보낸다.
 
 Developer ID가 없는 컴퓨터에서는 `--sign-identity -`를 붙여 임시 서명으로 빌드한다. 임시 서명은 다시 빌드할 때마다 권한을 새로 허용해야 한다.
+
+## 배포 파일 만들기
+
+```
+python3 Tools/build_app.py --release --notary-profile <notarytool 키체인 프로필>
+```
+
+Apple 칩·Intel용을 한 앱으로 빌드해 개발 기록 코드가 없는지 확인하고, 앱과 디스크 이미지를 각각 공증·스테이플해 `App/.build/dist/`에 둔다. 공개하지는 않는다. 공개는 GitHub 릴리스에 올리는 것으로, 사용자가 요청할 때만 한다.
 
 ## README 데모 다시 만들기
 

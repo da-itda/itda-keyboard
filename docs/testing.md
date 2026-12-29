@@ -31,7 +31,7 @@ TextEdit·Terminal·Ghostty에서 자동 시험(합성 키)으로 모두 통과�
 
 ## 결과 전달
 
-"했다"고만 알려 주면 `~/Library/Logs/keyboard-itda/conversions-v4.tsv`(변환마다: 종류·앱·방향·글자 수·시간)와 `decisions-v1.tsv`(단어마다: 앱·입력 상태·키 수·판정 이유)를 분석한다. 둘 다 단어 내용은 없다. 이상했던 장면은 앱 이름과 한 줄이면 충분하다. 학습한 단어는 메뉴에서 지울 수 있다.
+"했다"고만 알려 주면 (`--dev-log`로 빌드한 앱에서) `~/Library/Logs/keyboard-itda/conversions-v4.tsv`(변환마다: 종류·앱·방향·글자 수·시간)와 `decisions-v1.tsv`(단어마다: 앱·입력 상태·키 수·판정 이유)를 분석한다. 둘 다 단어 내용은 없다. 이상했던 장면은 앱 이름과 한 줄이면 충분하다. 학습한 단어는 메뉴에서 지울 수 있다.
 
 ## 다시 설치
 

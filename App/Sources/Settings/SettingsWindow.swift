@@ -15,7 +15,9 @@ enum SettingsWindow {
 
     static func open(model: AppModel, words: Bool = false) {
         StatusItemController.shared?.close()
+        #if DEVLOG
         state.showsDevelopment = NSEvent.modifierFlags.contains(.option) || state.showsDevelopment
+        #endif
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(model: model, state: state))
             host.sizingOptions = [.preferredContentSize]
@@ -163,6 +165,7 @@ private struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            #if DEVLOG
             if state.showsDevelopment {
                 Section("개발용") {
                     Toggle(isOn: $model.devTypingLog) {
@@ -180,6 +183,7 @@ private struct SettingsView: View {
                     }
                 }
             }
+            #endif
         }
         .formStyle(.grouped)
         // Everything shows at 800; on a smaller screen the window fits it and the page scrolls.

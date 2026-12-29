@@ -171,8 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// applicationWillTerminate; caught here so the input source and the person's own 한/A
     /// setting are put back all the same. SIGKILL cannot be caught.
     private var termination: DispatchSourceSignal?
+    private var started = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard LaunchCheck.isInPlace() else { return NSApp.terminate(nil) }
+        LaunchCheck.quitOtherCopies()
+        started = true
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
@@ -191,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard started else { return }
         MainActor.assumeIsolated { AppModel.shared.stop() }
     }
 }

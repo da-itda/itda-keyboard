@@ -139,9 +139,18 @@ struct MenuPanel: View {
         }
     }
 
+    /// Said in the footer while the development log is on; only a build that has one can say it.
+    private var recording: String {
+        #if DEVLOG
+        model.devTypingLog ? " · 입력 기록 중" : ""
+        #else
+        ""
+        #endif
+    }
+
     private var footer: some View {
         HStack {
-            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") · 빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")\(model.devTypingLog ? " · 입력 기록 중" : "")")
+            Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-") · 빌드 \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")\(recording)")
                 .font(.callout).foregroundStyle(.secondary)
             Spacer()
             Button("설정") { SettingsWindow.open(model: model) }

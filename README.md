@@ -16,7 +16,7 @@
 
 Keep typing, whichever input source is on. keyboard-itda works out which language you meant, rewrites the word and switches the input source for you.
 
-> **Early version (0.1.0).** It is in daily testing and has no ready-made download yet, so you build it from source. The app's menus are in Korean.
+> **Early version (0.1.0).** It is in daily testing. The app's menus are in Korean.
 
 ## Why
 
@@ -38,13 +38,7 @@ If you write in two languages, you know this one: you look up and `안녕하세�
 
 ## Install
 
-1. Build the app and put it in `~/Applications`:
-
-   ```sh
-   git clone https://github.com/da-itda/itda-keyboard.git
-   cd itda-keyboard
-   python3 Tools/build_app.py --sign-identity - --install --open
-   ```
+1. Download `keyboard-itda-0.1.0.dmg` from the [latest release](https://github.com/da-itda/itda-keyboard/releases/latest). Open it, drag keyboard-itda to **Applications**, and open it from there. It is signed and notarized by Apple.
 
 2. Follow the guide that opens, and allow **Accessibility** and **Input Monitoring** in System Settings. The app needs them to follow your keys and rewrite a word.
 
@@ -56,7 +50,7 @@ It opens at login by default. You can change that in the app's settings.
 <summary><b>Requirements</b></summary>
 
 - macOS 14 or later. It is developed and used on macOS 27; versions 14 and 15 have not been tested.
-- Xcode 16 or later (Swift 6) and Python 3, for building.
+- An Apple silicon or Intel Mac. It has not been used on an Intel Mac yet.
 - The **2-Set Korean** input source, plus **ABC** or **U.S.** 3-Set Korean and third-party input methods such as Gureum are not supported.
 
 </details>
@@ -64,16 +58,24 @@ It opens at login by default. You can change that in the app's settings.
 <details>
 <summary><b>Update or remove</b></summary>
 
-To update, run this in the `itda-keyboard` folder:
+The app does not check for updates. To update, quit keyboard-itda from its menu, then download the new version and drag it to Applications again. Your settings and learned words stay.
+
+To remove it, quit it and delete it from Applications. Its data is in `~/Library/Application Support/keyboard-itda`.
+
+</details>
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+You need Xcode 16 or later (Swift 6) and Python 3. This puts the app in `~/Applications`:
 
 ```sh
-git pull
+git clone https://github.com/da-itda/itda-keyboard.git
+cd itda-keyboard
 python3 Tools/build_app.py --sign-identity - --install --open
 ```
 
-This build is signed only for your Mac, so macOS may ask for both permissions again after an update.
-
-To remove it, quit keyboard-itda from its menu and delete `~/Applications/keyboard-itda.app`. Its data is in `~/Library/Application Support/keyboard-itda` and `~/Library/Logs/keyboard-itda`.
+This build is signed only for your Mac, so macOS may ask for both permissions again after each build.
 
 </details>
 
@@ -127,7 +129,7 @@ Still stuck? Open an issue at https://github.com/da-itda/itda-keyboard/issues wi
 
 The app sends nothing anywhere. Your current line is kept in memory only, and before changing a word it reads a few characters near the cursor to check the screen.
 
-It saves the words you fix by hand. For words that read both ways, such as `sms` and `는`, it also saves the words next to them. Saving the Korean words you type, for better completion, is optional and off by default. Its usage logs hold app names, times and counts, but no text. A development log that records typed words is off unless you turn it on, and it will be removed before the first release.
+It saves the words you fix by hand. For words that read both ways, such as `sms` and `는`, it also saves the words next to them. Saving the Korean words you type, for better completion, is optional and off by default. It keeps no log of what you type. The logs used in development are not in the app you download.
 
 Every file is listed in [docs/privacy.md](docs/privacy.md) (Korean).
 

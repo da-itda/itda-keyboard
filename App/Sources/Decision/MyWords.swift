@@ -25,6 +25,7 @@ enum MyWords {
         try? FileManager.default.removeItem(at: file)
     }
 
+    #if DEVLOG
     /// The Korean words of the development typing log, in order, each with the word before
     /// it: a start for someone who kept that log.
     static func fromDevelopmentLog() -> PersonalWords? {
@@ -42,6 +43,7 @@ enum MyWords {
         }
         return words.counts.isEmpty ? nil : words
     }
+    #endif
 
     /// A finished word as a word to count: punctuation around it dropped; nil when it is not
     /// a Korean word.

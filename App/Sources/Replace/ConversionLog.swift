@@ -39,6 +39,10 @@ struct ConversionRecord {
     }
 }
 
+// The logs below exist only in a build made with `Tools/build_app.py --dev-log`. The app
+// people download, and any build without that option, has none of this code: it writes no
+// log of its own, with or without words.
+#if DEVLOG
 enum ConversionLog {
     static let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/keyboard-itda", isDirectory: true)
@@ -144,3 +148,21 @@ enum DevTypingLog {
         queue.async { try? FileManager.default.removeItem(at: file) }
     }
 }
+#else
+enum ConversionLog {
+    static func trimLogs() {}
+    static func append(_ record: ConversionRecord) {}
+}
+
+enum DecisionLog {
+    static func append(app: String, screen: String, keys: Int, previous: String, reason: String,
+                       margin: Double, converted: Bool) {}
+}
+
+/// Takes its arguments unevaluated, so what was typed is not even put together.
+enum DevTypingLog {
+    static var isOn: Bool { false }
+    static func write(_ event: @autoclosure () -> String, _ fields: @autoclosure () -> [String: Any],
+                      always: Bool = false) {}
+}
+#endif
