@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:420px;background:#fff;font-family:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;color:#1d1d1f}
+#stage{width:1200px;height:420px;padding:34px 44px;background:#f5f5f7;border-radius:24px;display:flex;flex-direction:column;gap:18px}
+.row{border-radius:18px;background:#fff;border:1px solid #e3e3e8;padding:20px 28px;position:relative}
+.row h2{font-size:19px;font-weight:600;color:#86868b;margin-bottom:8px}
+.without{background:#fbfbfd}.without p{color:#a1a1a6;font-size:32px;font-weight:500;height:42px;white-space:pre}
+.with{border:2px solid #0a84ff;padding:20px 27px 24px}.with h2{color:#0a6fd8}
+.with p{font-size:46px;font-weight:600;height:60px;line-height:60px;white-space:pre}
+.caret{display:inline-block;width:3px;height:46px;background:#0a84ff;vertical-align:-8px;margin-left:3px}
+.new{background:#d6eaff;border-radius:8px;box-shadow:0 0 0 4px #d6eaff}
+.source{position:absolute;right:26px;top:50%;margin-top:-26px;display:flex;gap:6px;padding:5px;border-radius:14px;background:#ececf0}
+.source b{width:46px;height:42px;border-radius:10px;display:grid;place-items:center;font-size:22px;color:#a1a1a6;font-weight:600}
+.source b.on{background:#fff;color:#1d1d1f;box-shadow:0 1px 3px #0003}
+.foot{display:flex;align-items:center;justify-content:space-between;margin-top:auto}
+.keys{display:flex;gap:8px;height:52px}.key{min-width:48px;height:48px;padding:0 13px;border-radius:10px;background:#fff;border:1px solid #d6d6db;box-shadow:0 2px 0 #d0d0d6;display:grid;place-items:center;font-size:21px;font-weight:600;color:#6e6e73}
+.key.last{color:#fff;background:#1d1d1f;border-color:#1d1d1f;box-shadow:0 2px 0 #000}
+.note{font-size:20px;color:#6e6e73;text-align:right;line-height:1.45}.note b{color:#1d1d1f}
+</style><div id="stage">
+<div class="row without"><h2>Same keys, input source left on Korean</h2><p id="without"></p></div>
+<div class="row with"><h2>With keyboard-itda</h2><p><span id="old"></span><span id="new"></span><i class="caret"></i></p>
+<div class="source"><b id="en">A</b><b id="ko">한</b></div></div>
+<div class="foot"><div class="keys" id="keys"></div><div class="note">Language key pressed: <b>0 times</b><br><span id="gloss" style="visibility:hidden">“I’ll send the Figma link on Slack”</span></div></div>
+</div><script>
+const $=id=>document.getElementById(id);
+window.show=(steps,i,fresh)=>{const s=steps[i]??{without:'',shown:'',mode:'ko'};
+ $('without').textContent=s.without;
+ const at=fresh?fresh.from:s.shown.length;$('old').textContent=s.shown.slice(0,at);$('new').textContent=s.shown.slice(at);$('new').className=fresh?'new':'';
+ $('en').className=s.mode==='en'?'on':'';$('ko').className=s.mode==='ko'?'on':'';
+ const from=Math.max(0,i-9);$('keys').innerHTML=steps.slice(from,i+1).map((k,n,a)=>`<span class="key${n===a.length-1?' last':''}">${k.key===' '?'space':k.key}</span>`).join('');
+ $('gloss').style.visibility=i>=steps.length-1?'visible':'hidden'};
+</script>

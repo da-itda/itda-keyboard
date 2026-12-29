@@ -119,7 +119,8 @@ enum Simulation {
     }
 
     /// Types `sentence` and a closing space, then goes back over what is wrong.
-    static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool, goBack: Bool = true) -> Outcome {
+    static func run(_ sentence: String, policy: Policy, decider: Decider, terminal: Bool, goBack: Bool = true,
+                    trace: ((_ key: Character, _ field: Field, _ label: String?, _ converted: Bool) -> Void)? = nil) -> Outcome {
         var session = TypingSession(decider: decider)
         session.switchWhileTyping = ProcessInfo.processInfo.environment["SWITCH_WHILE_TYPING"] != "0"
         session.earlySwitch = ProcessInfo.processInfo.environment["EARLY_SWITCH"] != "0"
@@ -155,6 +156,13 @@ enum Simulation {
 
         func press(_ key: TypingSession.Key, _ character: Character?) {
             now += 0.12
+            let conversionsBefore = conversions
+            defer {
+                if let character {
+                    let label = session.preview(screen: field.mode, inTerminal: terminal)?.text
+                    trace?(character, field, label, conversions > conversionsBefore)
+                }
+            }
             if let boundary = key.endsWord, holdBoundary {
                 // The app holds the key that ended the word while the word is replaced.
                 var effects = session.key(key, screen: field.mode, inTerminal: terminal, at: now)
@@ -247,6 +255,23 @@ enum Simulation {
         }
         outcome.fixed = field.shown.trimmingCharacters(in: .whitespaces)
         return outcome
+    }
+
+    /// `langpack trace <pack> <sentence> [--from ko|en]`: what the field, the input source and
+    /// the label show after each key when the person never switches, as JSON lines. The
+    /// README's demo is drawn from it (docs/readme-demo).
+    static func trace(arguments: [String]) throws {
+        let decider = try loadDecider(URL(fileURLWithPath: arguments[2]))
+        let korean = arguments.contains("--from") && arguments.last == "ko"
+        var untouched = Field(mode: korean ? .korean : .english)  // the same keys without the app
+        _ = run(arguments[3], policy: korean ? .allKorean : .allEnglish, decider: decider, terminal: false, goBack: false) { key, field, label, converted in
+            untouched.type(key)
+            let step: [String: Any] = ["key": String(key), "without": untouched.shown, "shown": field.shown, "mode": field.mode == .korean ? "ko" : "en",
+                                       "label": label ?? "", "converted": converted]
+            if let data = try? JSONSerialization.data(withJSONObject: step, options: [.sortedKeys]) {
+                print(String(decoding: data, as: UTF8.self))
+            }
+        }
     }
 
     static func main(arguments: [String]) throws {

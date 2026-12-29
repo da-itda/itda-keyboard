@@ -1,54 +1,138 @@
-# keyboard-itda (키보드잇다)
+<p align="center"><img src=".github/readme/icon.png" width="88" alt="keyboard-itda icon"></p>
 
-한국어/영어처럼 문자 체계가 다른 두 언어를 오가며 타이핑할 때, 입력 소스 전환을 깜빡해 잘못 찍힌 단어를 올바른 언어로 바꾸고 입력 소스까지 전환하는 macOS 메뉴바 앱.
+<h1 align="center">keyboard-itda</h1>
 
-- 상태: M3 자동 변환 + 스위치(학습) 사용자 테스트 중 — `docs/testing.md`
-- 사양: `docs/keyboard-itda-spec.md`
-- 계획·진행 상황: `docs/PLAN.md`
-- 앱 호환 기록: `docs/compat-matrix.md`
-- 개인정보 원칙: `docs/privacy.md`
+<p align="center"><b>Type Korean and English on your Mac without pressing the language key.</b></p>
 
-## 폴더
+<p align="center">
+  <a href="#install">Install</a> ·
+  macOS 14+ ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#troubleshooting">Help</a> ·
+  <a href="README.ko.md">한국어</a>
+</p>
 
+<p align="center"><img src=".github/readme/demo.webp" width="100%" alt="The same keys typed twice with the input source left on Korean. Without keyboard-itda the line reads 님차에서 랴흠 링크 보낼게요. With it, the line becomes slack에서 figma 링크 보낼게요 and the input source switches by itself."></p>
+
+Keep typing, whichever input source is on. keyboard-itda works out which language you meant, rewrites the word and switches the input source for you.
+
+> **Early version (0.1.0).** It is in daily testing and has no ready-made download yet, so you build it from source. The app's menus are in Korean.
+
+## Why
+
+If you write in two languages, you know this one: you look up and `안녕하세요` came out as `dkssudgktpdy`, or `hello` as `ㅗ디ㅣㅐ`. You delete it, press the language key and type it again.
+
+- **Not another language key.** Other tools make switching faster. This one is for not switching at all.
+- **Your typing stays on your Mac.** The app has no network code.
+- **You have the last word.** Press right ⌘ to undo a change or fix a word it missed, and it remembers.
+
+## What you get
+
+- **Words fixed as you type.** A clear word changes within a few keys. Others change when you press Space.
+- **Mixed words in one go.** `slackdptj` becomes `slack에서`, with the English name and the Korean ending each in the right script.
+- **Your app names stay English.** Names of installed apps and command-line tools are recognized.
+- **It learns from your fixes.** Corrected words work right away, and a daily review drops likely slips. You can see and delete them all.
+- **A small label by the cursor.** It shows how a word reads in the other language. Show it when needed, always, or never.
+- **Tab to finish Korean words.** When the ending is clear, press Tab to complete it.
+- **Off where you want it.** Turn it off per app from the menu bar, or pause it with ⌃⌥⌘P.
+
+## Install
+
+1. Build the app and put it in `~/Applications`:
+
+   ```sh
+   git clone https://github.com/da-itda/itda-keyboard.git
+   cd itda-keyboard
+   python3 Tools/build_app.py --sign-identity - --install --open
+   ```
+
+2. Follow the guide that opens, and allow **Accessibility** and **Input Monitoring** in System Settings. The app needs them to follow your keys and rewrite a word.
+
+3. Type in any app. Try `dkssudgktpdy` with the English input source on.
+
+It opens at login by default. You can change that in the app's settings.
+
+<details>
+<summary><b>Requirements</b></summary>
+
+- macOS 14 or later. It is developed and used on macOS 27; versions 14 and 15 have not been tested.
+- Xcode 16 or later (Swift 6) and Python 3, for building.
+- The **2-Set Korean** input source, plus **ABC** or **U.S.** 3-Set Korean and third-party input methods such as Gureum are not supported.
+
+</details>
+
+<details>
+<summary><b>Update or remove</b></summary>
+
+To update, run this in the `itda-keyboard` folder:
+
+```sh
+git pull
+python3 Tools/build_app.py --sign-identity - --install --open
 ```
-docs/        사양·계획·호환 매트릭스·개인정보
-Packages/    KeyboardItdaEngine (OS 의존성 없는 Swift Package)
-App/         SwiftUI 메뉴바 앱
-LangPacks/   언어 데이터 (ko-en, CC BY-SA 4.0, 출처 SOURCES.md)
-Tools/       앱 빌드·시험 스크립트, (M3) n-gram·위험 단어·eval 도구
+
+This build is signed only for your Mac, so macOS may ask for both permissions again after an update.
+
+To remove it, quit keyboard-itda from its menu and delete `~/Applications/keyboard-itda.app`. Its data is in `~/Library/Application Support/keyboard-itda` and `~/Library/Logs/keyboard-itda`.
+
+</details>
+
+## Troubleshooting
+
+<details>
+<summary><b>Nothing changes when I type</b></summary>
+
+Open the menu bar icon and check that it is not paused or turned off for this app. Then check that both permissions are on in System Settings → Privacy & Security.
+
+If they are on but it still does nothing, clear them and allow them again:
+
+```sh
+tccutil reset Accessibility com.keyboarditda.mac
+tccutil reset ListenEvent com.keyboarditda.mac
 ```
 
-## 빌드·실행
+</details>
 
-엔진 테스트 (macOS 권한 불필요):
+<details>
+<summary><b>It changed a word I typed correctly</b></summary>
 
-```
-cd Packages/KeyboardItdaEngine
-swift test
-```
+Press right ⌘ on its own. The word goes back, and the app remembers your choice. To forget it later, open the learned words list from the menu.
 
-앱 빌드·설치 (Developer ID 서명, `~/Applications/keyboard-itda.app`):
+</details>
 
-```
-python3 Tools/build_app.py --install --open
-```
+<details>
+<summary><b>It does nothing in a game, a remote desktop or a password field</b></summary>
 
-처음 실행 때 손쉬운 사용·입력 모니터링 권한을 허용한다. 사용법과 테스트 순서는 `docs/testing.md`.
+That is intended. It leaves games, remote desktops, virtual machines, password fields and the lock screen alone.
 
-개발용 자가 시험 (터미널에 손쉬운 사용 권한 필요, TextEdit에 실제로 키를 입력하므로 실행 중 키보드를 만지지 않는다):
+</details>
 
-```
-Tools/probe.sh                               # TextEdit, 변환 함수 직접
-Tools/probe.sh --probe --via-app             # TextEdit, 설치된 앱 + 오른쪽 ⌘
-Tools/probe.sh --probe --via-app --terminal  # Terminal.app (zsh -f, Return 안 누름)
-Tools/probe.sh --probe --via-app --ghostty   # 별도 Ghostty 인스턴스
-Tools/probe.sh --probe --via-app --auto      # 자동 변환 (--terminal, --ghostty와 함께)
-Tools/probe.sh --probe-switch                # 입력 소스 전환 방식 비교
-Tools/probe.sh --probe-inject                # 텍스트 주입 키코드 비교
-```
+<details>
+<summary><b>Typing feels stuck or the language is out of step</b></summary>
 
-언어 데이터 평가: `swift run -c release --package-path Tools/langpack langpack eval LangPacks/ko-en data/raw` (원본 데이터 만들기는 `LangPacks/ko-en/SOURCES.md`).
-문장 시뮬레이션: `swift run -c release --package-path Tools/langpack langpack simulate LangPacks/ko-en Tools/langpack/scenarios.tsv [--verbose] [--app ax|terminal] [--policy 전부]` — 시나리오 문장을 여러 입력 습관으로 쳐 보고 맞은 비율을 냄. 위키 평가 문장은 `python3 -I Tools/langdata/sample_kowiki_sentences.py <dump> data/raw/ko/sentences_eval.tsv`.
-개발용 입력 기록 다시 판정: `swift run -c release --package-path Tools/langpack langpack replay LangPacks/ko-en ~/Library/Logs/keyboard-itda/typing-dev.jsonl [--programs 이름목록] [--skip HH:MM-HH:MM]` — 기록된 단어를 지금 엔진으로 다시 판정해 그때와 달라진 것과 지금 바꾸는 것을 보여 줌(시각은 UTC).
+Press ⌃⌥⌘R to reset it.
 
-터미널 시험은 창 제목이 `keyboard-itda-probe`인 창에 포커스가 있을 때만 키를 보낸다.
+</details>
+
+<details>
+<summary><b>The macOS language indicator by the cursor is gone</b></summary>
+
+keyboard-itda hides it while running, because frequent switching could make that macOS service use a full CPU core. It comes back when you quit the app normally.
+
+</details>
+
+Still stuck? Open an issue at https://github.com/da-itda/itda-keyboard/issues with your macOS version, the app you were typing in, what you typed and what you got. Leave out anything private.
+
+## Privacy
+
+The app sends nothing anywhere. Your current line is kept in memory only, and before changing a word it reads a few characters near the cursor to check the screen.
+
+It saves the words you fix by hand. For words that read both ways, such as `sms` and `는`, it also saves the words next to them. Saving the Korean words you type, for better completion, is optional and off by default. Its usage logs hold app names, times and counts, but no text. A development log that records typed words is off unless you turn it on, and it will be removed before the first release.
+
+Every file is listed in [docs/privacy.md](docs/privacy.md) (Korean).
+
+## More
+
+[Development guide](docs/development.md) · [Plan and progress](docs/PLAN.md) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md) (mostly Korean)
+
+The code has no license yet, so all rights are reserved for now. The language data in `LangPacks` is CC BY-SA 4.0; see its [sources](LangPacks/ko-en/SOURCES.md).

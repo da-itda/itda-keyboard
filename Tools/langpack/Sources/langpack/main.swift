@@ -365,6 +365,8 @@ case "score":
     try Score.main(arguments: arguments)
 case "gen":
     try Generate.main(arguments: arguments)
+case "trace":
+    try Simulation.trace(arguments: arguments)
 case "simulate":
     try Simulation.main(arguments: arguments)
 case "typos":
