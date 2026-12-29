@@ -48,19 +48,11 @@ final class KeyMonitor {
     var isLocked = false
 
     private var tap: CFMachPort?
-    private var held: [CGEvent] = []
-    private var holdingSince: TimeInterval?
+    private var held = HeldKeys<CGEvent>()
     /// Marks the held keys sent on, so the tap knows them when they come back.
     private nonisolated static let releasedMarker: Int64 = 0x4B49_5445
     /// A held key that ended a word, sent on: the session has had it already.
     private nonisolated static let releasedBoundaryMarker: Int64 = 0x4B49_5446
-    /// Held keys sent on but not back through the tap yet. They go in at the start of the
-    /// event stream, behind keys typed meanwhile that were already waiting at the tap while
-    /// the replacement kept the main thread; those wait for them (gksrmf came out 한ㄱ르).
-    private var outstanding = 0
-    private var releasedAt: TimeInterval?
-    /// Held keys are let go after this long whatever happens (spec 6.2: 200 ms limit).
-    private let holdLimit: TimeInterval = 0.3
     private var rightCommandDownAt: TimeInterval?
     private var keyPressedWithRightCommand = false
     private let log = Logger(subsystem: "com.keyboarditda.mac", category: "capture")
@@ -91,46 +83,45 @@ final class KeyMonitor {
     /// Sends the keys held during a replacement, in the order they were typed. They come
     /// back through the tap as ordinary keys.
     func releaseHeld() {
-        holdingSince = nil
-        let events = held
-        held.removeAll()
+        send(held.release(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    private func send(_ events: [CGEvent]) {
         guard !events.isEmpty else { return }
-        outstanding += events.count
-        releasedAt = ProcessInfo.processInfo.systemUptime
         for event in events where event.getIntegerValueField(.eventSourceUserData) != Self.releasedBoundaryMarker {
-            event.setIntegerValueField(.eventSourceUserData, value: Self.releasedMarker)
+            Self.mark(event, Self.releasedMarker)
         }
         for event in events {
             event.post(tap: .cghidEventTap)
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + HeldKeys<CGEvent>.limit + 0.02) { [weak self] in
+            guard let self else { return }
+            let step = held.giveUpWaiting(at: ProcessInfo.processInfo.systemUptime)
+            if step.lostTrack { log.notice("held keys did not come back in time") }
+            send(step.send)
+        }
+    }
+
+    /// The mark of an event another program posted cannot be changed: setting it does
+    /// nothing, and says nothing (macOS 27.3, `itda-typer remark`). With a source of our own
+    /// it can.
+    private static func mark(_ event: CGEvent, _ marker: Int64) {
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
+        guard event.getIntegerValueField(.eventSourceUserData) != marker else { return }
+        let flags = event.flags
+        event.setSource(CGEventSource(stateID: .privateState))
+        event.flags = flags
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
     }
 
     /// Holds the event while a replacement runs, or while held keys it overtook are still
     /// on their way back; false when it goes on.
     private func hold(_ event: CGEvent) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        if [Self.releasedMarker, Self.releasedBoundaryMarker].contains(event.getIntegerValueField(.eventSourceUserData)) {
-            outstanding = max(0, outstanding - 1)
-            // Back in its turn: on it goes, and the keys that overtook it follow once the
-            // last is back. A replacement started meanwhile holds it again.
-            if holdingSince == nil {
-                if outstanding == 0 { releaseHeld() }
-                return false
-            }
-        } else if holdingSince == nil, outstanding > 0, let at = releasedAt, now - at > holdLimit {
-            log.notice("held keys did not come back in time")
-            outstanding = 0
-        }
-        guard holdingSince != nil || outstanding > 0 || !held.isEmpty else { return false }
-        if let copy = event.copy() { held.append(copy) }
-        if let since = holdingSince, now - since > holdLimit {
-            // This key goes out behind the ones held before it, never ahead of them.
-            log.notice("held keys released after the time limit")
-            releaseHeld()
-        } else if holdingSince == nil, outstanding == 0 {
-            releaseHeld()
-        }
-        return true
+        let isReturned = [Self.releasedMarker, Self.releasedBoundaryMarker].contains(event.getIntegerValueField(.eventSourceUserData))
+        let step = held.arrives(isReturned: isReturned, at: ProcessInfo.processInfo.systemUptime) { event.copy() }
+        if step.lostTrack { log.notice("held keys did not come back in time") }
+        send(step.send)
+        return step.isHeld
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -195,14 +186,14 @@ final class KeyMonitor {
         case .swallowed:
             return nil
         case .holdsAfter:
-            holdingSince = ProcessInfo.processInfo.systemUptime
+            held.start(at: ProcessInfo.processInfo.systemUptime)
             return pass
         case .heldWithIt:
-            holdingSince = ProcessInfo.processInfo.systemUptime
+            held.start(at: ProcessInfo.processInfo.systemUptime)
             // First of the held keys: keys that overtook a released one wait behind it.
             guard let copy = event.copy() else { return pass }
-            copy.setIntegerValueField(.eventSourceUserData, value: Self.releasedBoundaryMarker)
-            held.insert(copy, at: 0)
+            Self.mark(copy, Self.releasedBoundaryMarker)
+            held.putFirst(copy)
             return nil
         }
     }
