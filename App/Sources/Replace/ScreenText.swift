@@ -160,8 +160,10 @@ enum ScreenText {
         var wanted = CFRange(location: selection.location - length, length: length)
         if let wantedValue = AXValueCreate(.cfRange, &wanted) {
             var result: CFTypeRef?
-            let error = AXUIElementCopyParameterizedAttributeValue(
-                focused, kAXStringForRangeParameterizedAttribute as CFString, wantedValue, &result)
+            let error = ask(focused) {
+                AXUIElementCopyParameterizedAttributeValue(
+                    focused, kAXStringForRangeParameterizedAttribute as CFString, wantedValue, &result)
+            }
             if error == .success, let text = result as? String { return text }
         }
         // Some fields answer only the whole value.
@@ -182,8 +184,12 @@ enum ScreenText {
         var wanted = CFRange(location: selection.location, length: length)
         guard let wantedValue = AXValueCreate(.cfRange, &wanted) else { return nil }
         var result: CFTypeRef?
-        let error = AXUIElementCopyParameterizedAttributeValue(
-            focused, kAXStringForRangeParameterizedAttribute as CFString, wantedValue, &result)
+        let error = ask(focused) {
+            AXUIElementCopyParameterizedAttributeValue(
+                focused, kAXStringForRangeParameterizedAttribute as CFString, wantedValue, &result)
+        }
+        // No answer in time is not "nothing there": a browser is sent Delete for that.
+        if error == .cannotComplete { return nil }
         // At the end of the field there is nothing to read, which some apps report as an error.
         return error == .success ? (result as? String ?? "") : ""
     }
@@ -211,8 +217,8 @@ enum ScreenText {
         for var range in ranges where range.location >= 0 {
             guard let rangeValue = AXValueCreate(.cfRange, &range) else { continue }
             var result: CFTypeRef?
-            guard AXUIElementCopyParameterizedAttributeValue(
-                focused, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &result) == .success,
+            guard ask(focused, { AXUIElementCopyParameterizedAttributeValue(
+                focused, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &result) }) == .success,
                   let result, CFGetTypeID(result) == AXValueGetTypeID()
             else { continue }
             var rect = CGRect.zero
@@ -397,8 +403,25 @@ enum ScreenText {
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+        guard ask(element, { AXUIElementCopyAttributeValue(element, name as CFString, &value) }) == .success
         else { return nil }
         return value
+    }
+
+    nonisolated(unsafe) private static var patience = Patience()
+
+    /// Every question to an app goes through here: one that let two in a row time out is
+    /// not asked for a while, and counts as an app that does not answer.
+    private static func ask(_ element: AXUIElement, _ question: () -> AXError) -> AXError {
+        var pid: pid_t = 0  // stays 0 for the system-wide element
+        AXUIElementGetPid(element, &pid)
+        let started = ProcessInfo.processInfo.systemUptime
+        guard patience.mayAsk(pid, at: started) else { return .cannotComplete }
+        let error = question()
+        let now = ProcessInfo.processInfo.systemUptime
+        // Refused at once is an answer.
+        let timedOut = error == .cannotComplete && now - started >= Double(timeout) * 0.8
+        patience.asked(pid, answered: !timedOut, at: now)
+        return error
     }
 }

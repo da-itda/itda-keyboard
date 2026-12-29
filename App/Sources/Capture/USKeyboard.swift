@@ -28,6 +28,12 @@ enum USKeyboard {
         return .letter(character)
     }
 
+    /// What the key prints on a US layout; nil for keys that print nothing.
+    static func character(keyCode: Int, shift: Bool) -> Character? {
+        if keyCode == kVK_Space { return " " }
+        return characters[keyCode].map { shift ? $0.shifted : $0.plain }
+    }
+
     /// The key and Shift state that type `character` on a US layout.
     static func key(for character: Character) -> (keyCode: Int, shift: Bool)? {
         if character == " " { return (kVK_Space, false) }

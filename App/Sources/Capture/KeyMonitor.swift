@@ -180,6 +180,13 @@ final class KeyMonitor {
             onShortcut?(keyCode == kVK_Space && flags.contains(.maskControl) && !flags.contains(.maskCommand))
             return pass
         }
+        // Text another program puts in: the line is no longer what was typed, as after a paste.
+        if event.getIntegerValueField(.eventSourceUnixProcessID) != 0,
+           let printed = USKeyboard.character(keyCode: keyCode, shift: flags.contains(.maskShift)),
+           PostedKey.carriesText(Self.text(of: event), on: printed) {
+            onShortcut?(false)
+            return pass
+        }
         switch onKey?(USKeyboard.key(keyCode: keyCode, shift: flags.contains(.maskShift))) ?? .goesOn {
         case .goesOn:
             return pass
@@ -196,6 +203,12 @@ final class KeyMonitor {
             held.putFirst(copy)
             return nil
         }
+    }
+
+    private static func text(of event: CGEvent) -> String {
+        var units = [UniChar](repeating: 0, count: 24), length = 0
+        event.keyboardGetUnicodeString(maxStringLength: units.count, actualStringLength: &length, unicodeString: &units)
+        return String(decoding: units.prefix(length), as: UTF16.self)
     }
 
     /// Right ⌘ pressed and released on its own, within half a second, is the manual
