@@ -135,4 +135,4 @@ Every file is listed in [docs/privacy.md](docs/privacy.md) (Korean).
 
 [Development guide](docs/development.md) · [Plan and progress](docs/PLAN.md) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md) (mostly Korean)
 
-The code has no license yet, so all rights are reserved for now. The language data in `LangPacks` is CC BY-SA 4.0; see its [sources](LangPacks/ko-en/SOURCES.md).
+Free to use, change and share under the [MIT License](LICENSE). The language data in `LangPacks`, and the word tables made from it in `docs` and `windows/tests`, are CC BY-SA 4.0; see the [sources](LangPacks/ko-en/SOURCES.md).

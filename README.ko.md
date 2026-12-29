@@ -135,4 +135,4 @@ tccutil reset ListenEvent com.keyboarditda.mac
 
 [개발 안내](docs/development.md) · [계획과 진행 상황](docs/PLAN.md) · [외부 자료 고지](docs/THIRD_PARTY_NOTICES.md)
 
-코드의 라이선스는 아직 정하지 않아, 지금은 모든 권리를 보유합니다. `LangPacks`의 언어 자료는 CC BY-SA 4.0이며 [출처](LangPacks/ko-en/SOURCES.md)를 함께 적었습니다.
+[MIT 라이선스](LICENSE)로 누구나 자유롭게 쓰고, 고치고, 나눌 수 있습니다. `LangPacks`의 언어 자료와 그것으로 만든 `docs`, `windows/tests`의 단어 표는 CC BY-SA 4.0입니다([출처](LangPacks/ko-en/SOURCES.md)).
